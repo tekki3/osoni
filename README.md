@@ -39,6 +39,8 @@ handling provide testable HTTP boundaries and private production errors.
 General-purpose database jobs and a native scheduler complement the separate
 outgoing-email queue.
 
+See [Release Notes](RELEASE_NOTES.md) for versioned changes and upgrade notes.
+
 ### Feature guide
 
 | Task | Guide |
