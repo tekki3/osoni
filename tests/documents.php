@@ -256,6 +256,59 @@ test('PDF export has correct xref offsets, stream lengths, pagination, escaping,
     raises(static fn () => Documents::pdf()->table(['One'], [['a', 'b']]), InvalidArgumentException::class);
 });
 
+test('PDF embeds searchable Greek and Cyrillic text in headings, paragraphs, and wrapped tables', static function (): void {
+    $document = Documents::pdf()
+        ->heading('Έκθεση Привет')
+        ->paragraph("Café € Ελληνικά Русский Україна α\u{0301}")
+        ->table(['Όνομα', 'Имя'], [[str_repeat('α', 45), 'Жуков']]);
+    for ($index = 0; $index < 60; $index++) {
+        $document->paragraph('Σειρά ' . $index);
+    }
+    $pdf = $document->build()->contents;
+    same($pdf, $document->build()->contents);
+    check(str_contains($pdf, '/Subtype /Type0'));
+    check(str_contains($pdf, '/FontFile2'));
+    check(str_contains($pdf, '/ToUnicode'));
+    preg_match('/\/Type \/Pages \/Count (\d+)/', $pdf, $pages);
+    check((int) $pages[1] > 1);
+    preg_match_all('/ Tm (.*?) ET/', $pdf, $lines);
+    $decoded = [];
+    foreach ($lines[1] as $line) {
+        preg_match_all('/<([0-9A-F]{4})>/', $line, $codes);
+        $decoded[] = iconv('UTF-16BE', 'UTF-8', hex2bin(implode('', $codes[1])));
+    }
+    check(in_array('Έκθεση Привет', $decoded, true));
+    check(in_array("Café € Ελληνικά Русский Україна α\u{0301}", $decoded, true));
+    check(str_contains(implode("\n", $decoded), str_repeat('α', 41)));
+    check(str_contains(implode("\n", $decoded), 'Жуков'));
+    check(str_contains($pdf, '602 <0301>'));
+    preg_match_all('/\/CIDToGIDMap (\d+) 0 R/', $pdf, $maps);
+    same(2, count($maps[1]));
+    foreach ($maps[1] as $id) {
+        $start = strpos($pdf, $id . " 0 obj\n<< /Length ");
+        check($start !== false);
+        $stream = strpos($pdf, "stream\n", $start) + strlen("stream\n");
+        foreach ([0x0388, 0x0416, 0x0301] as $code) {
+            check(substr($pdf, $stream + $code * 2, 2) !== "\0\0");
+        }
+    }
+    preg_match('/startxref\n(\d+)\n%%EOF/', $pdf, $start);
+    $xref = substr($pdf, (int) $start[1]);
+    preg_match('/xref\n0 (\d+)\n/', $xref, $size);
+    $entries = explode("\n", $xref);
+    for ($id = 1; $id < (int) $size[1]; $id++) {
+        $offset = (int) substr($entries[$id + 2], 0, 10);
+        check(str_starts_with(substr($pdf, $offset), $id . " 0 obj\n"));
+    }
+    preg_match_all('/\/Length (\d+)(?: \/Length1 \d+)? >>\nstream\n/', $pdf, $streams, PREG_OFFSET_CAPTURE);
+    foreach ($streams[0] as $index => [$match, $offset]) {
+        $end = $offset + strlen($match) + (int) $streams[1][$index][0];
+        check(str_starts_with(substr($pdf, $end), 'endstream'));
+    }
+    raises(static fn () => Documents::pdf()->paragraph("\u{052F}"), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->paragraph("\u{0301}"), InvalidArgumentException::class);
+});
+
 test('Document files save exclusively with private permissions and reject unsafe local paths', static function () use ($temp): void {
     $file = Documents::json(['name' => 'Ada']);
     $path = $temp . '/private report.json';

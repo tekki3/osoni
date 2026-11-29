@@ -331,6 +331,8 @@ instead of treating this dated comparison as a permanent feature matrix.
 ## License
 
 Osoni is licensed under the [MIT License](LICENSE).
+The bundled DejaVu Sans Mono fonts have their own
+[license](framework/documents/fonts/LICENSE.txt).
 
 ## Language Convention
 
@@ -3081,8 +3083,8 @@ $file = \Osoni\Documents\Documents::excel()
 Formatted strings become literal Excel text, not numeric cells. Keep raw
 numeric cells separate when spreadsheet calculations are needed. JSON numbers
 must remain locale-independent; emit a separate display string if needed.
-PDF still has its documented Windows-1252 font limit, so localized digits or
-spacing outside that character set may require Word instead.
+PDF supports Windows-1252 and supported Greek and Cyrillic characters;
+other localized digits or spacing may require Word instead.
 
 ## Structured File Reading
 
@@ -3523,17 +3525,21 @@ $file = Documents::pdf()
 return $file->download('report.pdf');
 ```
 
-Requires native `iconv`. The writer produces PDF 1.4 with A4 pages, standard
-Courier/Courier-Bold fonts, wrapped text, and automatic page breaks.
+Requires native `iconv`. The writer produces PDF 1.4 with A4 pages, wrapped
+text, and automatic page breaks. Windows-1252-only documents use standard
+Courier/Courier-Bold. When Greek or Cyrillic text is present, the writer embeds
+the bundled DejaVu Sans Mono regular and bold fonts with searchable Unicode text.
 Headings support levels 1 through 3. Tables use fixed-width text columns
 with separators, support 1 to 10 columns, and wrap long cell values.
 Table rows may span pages; PDF table headers are not repeated automatically.
 
-The built-in font supports Windows-1252 text, including common Western
-European accents and the euro symbol. Other characters throw explicitly
-rather than producing broken or substituted text; use Word for full Unicode
-content. This is not an HTML-to-PDF renderer and does not provide embedded
-fonts, images, complex layouts, encryption, digital signatures, or PDF/A.
+Supported text includes Windows-1252, common Greek and Cyrillic characters,
+and supported combining marks. Glyphs missing from either bundled font and
+other scripts throw explicitly rather than producing substituted text; use
+Word for broader Unicode content. Combining marks must follow a character.
+Embedded fonts increase the size of multilingual PDFs. This is not an
+HTML-to-PDF renderer and does not provide images, complex text shaping or
+layouts, encryption, digital signatures, or PDF/A.
 
 All six formats are assembled in memory; iterable input does not make the
 result a streaming export. Office packages also use private temporary files,

@@ -267,7 +267,7 @@ $classCount = 0;
 $declared = [];
 foreach (get_declared_classes() as $name) {
     $class = new ReflectionClass($name);
-    if (str_starts_with($name, 'Osoni\\') && $class->getFileName()
+    if (str_starts_with($name, 'Osoni\\') && !str_contains((string) $class->getDocComment(), '@internal') && $class->getFileName()
         && str_starts_with(str_replace('\\', '/', $class->getFileName()), $sourceRoot . '/framework/')) {
         $declared[$name] = $class;
     }

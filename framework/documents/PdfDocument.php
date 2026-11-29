@@ -6,6 +6,8 @@ namespace Osoni\Documents;
 use InvalidArgumentException;
 use RuntimeException;
 
+require_once __DIR__ . '/PdfFont.php';
+
 final class PdfDocument
 {
     /** @var list<array{text: string, size: int, bold: bool}> */
@@ -38,7 +40,6 @@ final class PdfDocument
                 throw new InvalidArgumentException('Table headers must be strings.');
             }
         }
-        // Courier has fixed-width glyphs, so tables need no external font metrics.
         $width = intdiv(85 - (count($headers) - 1) * 3, count($headers));
         $lines = self::tableLines($headers, $width, true);
         foreach ($rows as $row) {
@@ -58,6 +59,14 @@ final class PdfDocument
         $pages = [];
         $stream = '';
         $y = 800;
+        $unicode = false;
+        foreach ($this->lines as $line) {
+            if (self::needsUnicode($line['text'])) {
+                $unicode = true;
+                break;
+            }
+        }
+        $characters = [];
         foreach ($this->lines as $line) {
             $height = $line['size'] + 5;
             if ($y - $height < 42) {
@@ -65,9 +74,52 @@ final class PdfDocument
                 $stream = '';
                 $y = 800;
             }
-            $escaped = str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $line['text']);
+            if ($unicode) {
+                $chunks = [];
+                $plain = [];
+                preg_match_all('/\X/u', $line['text'], $clusters);
+                foreach ($clusters[0] as $cluster) {
+                    $parts = [];
+                    $actual = '';
+                    preg_match_all('/./us', $cluster, $matches);
+                    foreach ($matches[0] as $character) {
+                        $encoded = iconv('UTF-8', 'UTF-16BE', $character);
+                        if ($encoded === false || strlen($encoded) !== 2) {
+                            throw new InvalidArgumentException('PDF text contains an unsupported character.');
+                        }
+                        $code = unpack('n', $encoded)[1];
+                        $characters[$code] = true;
+                        if (preg_match('/^\p{M}$/u', $character)) {
+                            $parts[] = '602';
+                        }
+                        $actual .= strtoupper(bin2hex($encoded));
+                        $parts[] = '<' . strtoupper(bin2hex($encoded)) . '>';
+                    }
+                    if (count($matches[0]) > 1) {
+                        if ($plain !== []) {
+                            $chunks[] = '[' . implode(' ', $plain) . '] TJ';
+                            $plain = [];
+                        }
+                        $chunks[] = '/Span << /ActualText <FEFF' . $actual . '> >> BDC ['
+                            . implode(' ', $parts) . '] TJ EMC';
+                    } else {
+                        array_push($plain, ...$parts);
+                    }
+                }
+                if ($plain !== []) {
+                    $chunks[] = '[' . implode(' ', $plain) . '] TJ';
+                }
+                $text = implode(' ', $chunks);
+            } else {
+                $encoded = iconv('UTF-8', 'Windows-1252', $line['text']);
+                if ($encoded === false) {
+                    throw new RuntimeException('Cannot encode PDF text.');
+                }
+                $escaped = str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $encoded);
+                $text = '(' . $escaped . ') Tj';
+            }
             $stream .= 'BT /' . ($line['bold'] ? 'F2' : 'F1') . ' ' . $line['size']
-                . ' Tf 1 0 0 1 42 ' . $y . ' Tm (' . $escaped . ") Tj ET\n";
+                . ' Tf 1 0 0 1 42 ' . $y . ' Tm ' . $text . " ET\n";
             $y -= $height;
         }
         $pages[] = $stream;
@@ -78,14 +130,54 @@ final class PdfDocument
             4 => '<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>',
         ];
         $kids = [];
+        $fontObjects = 5 + count($pages) * 2;
+        $fonts = $unicode
+            ? '/F1 ' . $fontObjects . ' 0 R /F2 ' . ($fontObjects + 5) . ' 0 R'
+            : '/F1 3 0 R /F2 4 0 R';
         foreach ($pages as $index => $content) {
             $id = 5 + $index * 2;
             $kids[] = $id . ' 0 R';
             $objects[$id] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89]'
-                . ' /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ' . ($id + 1) . ' 0 R >>';
+                . ' /Resources << /Font << ' . $fonts . ' >> >> /Contents ' . ($id + 1) . ' 0 R >>';
             $objects[$id + 1] = '<< /Length ' . strlen($content) . " >>\nstream\n" . $content . 'endstream';
         }
         $objects[2] = '<< /Type /Pages /Count ' . count($pages) . ' /Kids [' . implode(' ', $kids) . '] >>';
+        if ($unicode) {
+            $toUnicode = $fontObjects + 10;
+            foreach ([false, true] as $bold) {
+                $font = PdfFont::load($bold);
+                $id = $fontObjects + ($bold ? 5 : 0);
+                $name = $bold ? 'DejaVuSansMono-Bold' : 'DejaVuSansMono';
+                $map = str_repeat("\0", (max(array_keys($characters)) + 1) * 2);
+                foreach ($characters as $code => $_) {
+                    $glyph = $font->glyph($code);
+                    if ($glyph === 0) {
+                        throw new InvalidArgumentException(sprintf('The PDF font does not support U+%04X.', $code));
+                    }
+                    $map[$code * 2] = chr($glyph >> 8);
+                    $map[$code * 2 + 1] = chr($glyph & 255);
+                }
+                $objects[$id] = '<< /Type /Font /Subtype /Type0 /BaseFont /' . $name
+                    . ' /Encoding /Identity-H /DescendantFonts [' . ($id + 1) . ' 0 R] /ToUnicode ' . $toUnicode . ' 0 R >>';
+                $objects[$id + 1] = '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /' . $name
+                    . ' /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>'
+                    . ' /FontDescriptor ' . ($id + 2) . ' 0 R /DW 602 /CIDToGIDMap ' . ($id + 4) . ' 0 R >>';
+                $bbox = $bold ? '-447 -394 732 1041' : '-559 -375 718 1029';
+                $objects[$id + 2] = '<< /Type /FontDescriptor /FontName /' . $name
+                    . ' /Flags 33 /FontBBox [' . $bbox . '] /ItalicAngle 0 /Ascent 928 /Descent -236'
+                    . ' /CapHeight 729 /StemV ' . ($bold ? '120' : '80') . ' /FontFile2 ' . ($id + 3) . ' 0 R >>';
+                $fontData = $font->contents;
+                $objects[$id + 3] = '<< /Length ' . (strlen($fontData) + 1) . ' /Length1 ' . strlen($fontData)
+                    . " >>\nstream\n" . $fontData . "\nendstream";
+                $objects[$id + 4] = '<< /Length ' . (strlen($map) + 2) . " >>\nstream\n" . $map . "\0\nendstream";
+            }
+            $cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+                . "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+                . "/CMapName /OsoniUnicode def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+                . "1 beginbfrange\n<0000> <FFFF> <0000>\nendbfrange\nendcmap\n"
+                . "CMapName currentdict /CMap defineresource pop\nend\nend\n";
+            $objects[$toUnicode] = '<< /Length ' . strlen($cmap) . " >>\nstream\n" . $cmap . 'endstream';
+        }
         $pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
         $offsets = [0];
         foreach ($objects as $id => $object) {
@@ -118,24 +210,58 @@ final class PdfDocument
         if (str_contains($text, "\x7f")) {
             throw new InvalidArgumentException('PDF text must not contain control characters other than tabs and line breaks.');
         }
+        if (preg_match('/(?:^|[\r\n])\p{M}/u', $text)) {
+            throw new InvalidArgumentException('PDF combining marks must follow a character.');
+        }
         if (!function_exists('iconv')) {
             throw new RuntimeException('PDF creation requires the native iconv extension.');
         }
-        // Reject unrepresentable characters before iconv can emit a warning or replace data.
-        if (preg_match('/[^\x{0}-\x{7F}\x{A0}-\x{FF}\x{20AC}\x{201A}\x{192}\x{201E}\x{2026}\x{2020}\x{2021}\x{2C6}\x{2030}\x{160}\x{2039}\x{152}\x{17D}\x{2018}\x{2019}\x{201C}\x{201D}\x{2022}\x{2013}\x{2014}\x{2DC}\x{2122}\x{161}\x{203A}\x{153}\x{17E}\x{178}]/u', $text)) {
-            throw new InvalidArgumentException('The native PDF font supports Windows-1252 text only; use Word for other Unicode characters.');
+        if (preg_match('/[^\x{0}-\x{7F}\x{A0}-\x{FF}\x{20AC}\x{201A}\x{192}\x{201E}\x{2026}\x{2020}\x{2021}\x{2C6}\x{2030}\x{160}\x{2039}\x{152}\x{17D}\x{2018}\x{2019}\x{201C}\x{201D}\x{2022}\x{2013}\x{2014}\x{2DC}\x{2122}\x{161}\x{203A}\x{153}\x{17E}\x{178}\x{300}-\x{36F}\x{370}-\x{52F}\x{1F00}-\x{1FFF}\x{2DE0}-\x{2DFF}\x{A640}-\x{A69F}]/u', $text)) {
+            throw new InvalidArgumentException('PDF text supports Windows-1252 and supported Greek and Cyrillic characters only.');
         }
-        $encoded = iconv('UTF-8', 'Windows-1252', $text);
-        if ($encoded === false) {
-            throw new RuntimeException('Cannot encode PDF text.');
+        if (self::needsUnicode($text)) {
+            preg_match_all('/[^\x{0}-\x{7F}]/u', $text, $matches);
+            foreach ($matches[0] as $character) {
+                $code = unpack('n', iconv('UTF-8', 'UTF-16BE', $character))[1];
+                if (PdfFont::load(false)->glyph($code) === 0 || PdfFont::load(true)->glyph($code) === 0) {
+                    throw new InvalidArgumentException(sprintf('The PDF font does not support U+%04X.', $code));
+                }
+            }
         }
-        return str_replace(["\r\n", "\r", "\t"], ["\n", "\n", '    '], $encoded);
+        return str_replace(["\r\n", "\r", "\t"], ["\n", "\n", '    '], $text);
+    }
+
+    private static function needsUnicode(string $text): bool
+    {
+        return preg_match('/[\x{300}-\x{36F}\x{370}-\x{52F}\x{1F00}-\x{1FFF}\x{2DE0}-\x{2DFF}\x{A640}-\x{A69F}]/u', $text) === 1;
     }
 
     /** @return list<string> */
     private static function wrap(string $text, int $width): array
     {
-        return explode("\n", wordwrap($text, $width, "\n", true));
+        $lines = [];
+        foreach (explode("\n", $text) as $paragraph) {
+            preg_match_all('/\X/u', $paragraph, $matches);
+            $characters = $matches[0];
+            $count = count($characters);
+            $offset = 0;
+            while ($count - $offset > $width) {
+                $end = $offset + $width;
+                $break = $end;
+                if ($characters[$end] !== ' ') {
+                    while ($break > $offset && $characters[$break] !== ' ') {
+                        $break--;
+                    }
+                    if ($break === $offset) {
+                        $break = $end;
+                    }
+                }
+                $lines[] = implode('', array_slice($characters, $offset, $break - $offset));
+                $offset = $break + ($characters[$break] === ' ' ? 1 : 0);
+            }
+            $lines[] = implode('', array_slice($characters, $offset));
+        }
+        return $lines;
     }
 
     /** @param list<string|int|float|bool|null> $row @return list<array{text: string, size: int, bold: bool}> */
@@ -150,8 +276,11 @@ final class PdfDocument
         for ($index = 0; $index < $height; $index++) {
             $parts = [];
             foreach ($cells as $cell) {
-                $parts[] = str_pad($cell[$index] ?? '', $width);
+                $value = $cell[$index] ?? '';
+                preg_match_all('/\X/u', $value, $characters);
+                $parts[] = $value . str_repeat(' ', max(0, $width - count($characters[0])));
             }
+
             $lines[] = ['text' => implode(' | ', $parts), 'size' => 10, 'bold' => $bold];
         }
         return $lines;
