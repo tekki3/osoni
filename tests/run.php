@@ -589,12 +589,11 @@ PHP);
         mkdir($public);
         copy($root . '/public/router.php', $public . '/router.php');
         mkdir($public . '/assets');
-        foreach (['css', 'images', 'js', 'swagger-ui', 'swagger-ui/css', 'swagger-ui/js'] as $directory) {
+        foreach (['css', 'images', 'js'] as $directory) {
             mkdir($public . '/assets/' . $directory);
         }
         copy($root . '/public/assets/css/welcome.css', $public . '/assets/css/welcome.css');
-        foreach (['images/osoni-logo.png', 'js/api-docs.js', 'css/api-docs.css',
-            'swagger-ui/js/swagger-ui-bundle.js', 'swagger-ui/css/swagger-ui.css'] as $asset) {
+        foreach (['images/osoni-logo.png', 'js/api-docs.js', 'css/api-docs.css'] as $asset) {
             copy($root . '/public/assets/' . $asset, $public . '/assets/' . $asset);
         }
         $environment['API_DOCS_ENABLED'] = 'true';

@@ -51,7 +51,7 @@ $response = $request('/__server/redirect');
 $assert($response['status'] === 303 && ($response['headers']['location'][0] ?? '') === '/__server/route/redirected?value=kept', 'Redirect failed.');
 $assert($request('/')['status'] === 200, 'Home page failed.');
 foreach (['/fixture.css', '/assets/css/welcome.css', '/assets/images/osoni-logo.png', '/assets/js/api-docs.js',
-    '/assets/swagger-ui/css/swagger-ui.css', '/assets/swagger-ui/js/swagger-ui-bundle.js'] as $path) {
+    '/assets/css/api-docs.css'] as $path) {
     $response = $request($path);
     $assert($response['status'] === 200 && $response['body'] !== '', 'Static asset failed: ' . $path);
     $assert(!isset($response['headers']['set-cookie']), 'Static file started a PHP session.');

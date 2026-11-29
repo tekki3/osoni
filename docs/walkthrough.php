@@ -134,7 +134,7 @@ $environment = [
     'OPENAI_MODEL' => 'Exact OpenAI Responses API model ID available to your API account. Intentionally empty: set it before calling OpenAI or pass a model override.',
     'ANTHROPIC_API_KEY' => 'Secret Anthropic API key for Claude Messages. Required only for Claude calls; API access/billing are separate from Claude subscriptions.',
     'ANTHROPIC_MODEL' => 'Exact Claude Messages API model ID available to your account. No default is assumed; configure before calling Claude or pass a model override.',
-    'API_DOCS_ENABLED' => 'Optional boolean override. Without it, HTTP Swagger/OpenAPI is enabled in local/testing and disabled in production. Static vendored assets remain public.',
+    'API_DOCS_ENABLED' => 'Optional boolean override. Without it, the HTTP API explorer and OpenAPI are enabled in local/testing and disabled in production. Static explorer assets remain public.',
     'DB_CONNECTION' => 'sqlite, mysql, sqlsrv, or pgsql. PostgreSQL requires native pdo_pgsql/libpq; SQL Server requires PDO_SQLSRV and the Microsoft ODBC Driver. Live deployments need integration verification.',
     'DB_DATABASE' => 'SQLite file path relative to project root, absolute local path, or :memory:. For server drivers, an existing database name. PostgreSQL names here are 1..63 ASCII letters/digits/underscore/dot/hyphen, starting with a letter, digit, or underscore. SQLite should not use SMB/NFS shared storage.',
     'DB_HOST' => 'Server hostname or IPv4 address, default 127.0.0.1. Not used for SQLite. SQL Server/PostgreSQL use a separate TCP port, not named instances or Unix socket paths.',
@@ -405,7 +405,7 @@ JSON, 'json') ?>
 <li>Guard private routes and apply per-record authorization; neither valid tokens nor random file keys grant object ownership.</li>
 <li>Set upload/request/time/disk/user quotas; consider quarantine and malware scanning. MIME checks do not prove a document harmless.</li>
 <li>Configure SMTP/IMAP certificate trust and schedule bounded queue workers without overlapping unsafe recovery tasks.</li>
-<li>Keep public API docs disabled unless intentionally needed; do not enable credential persistence in Swagger.</li>
+<li>Keep public API docs disabled unless intentionally needed; avoid using production tokens on shared devices.</li>
 <li>Run the native suite and separate deployment-specific Windows/MySQL/SQL Server/PostgreSQL checks where applicable. A CI configuration is not evidence that a specific deployment was tested.</li>
 </ul>
 <h3>Maintain this manual</h3>

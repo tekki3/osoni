@@ -255,14 +255,16 @@ test('API rate limit allows exactly 120 requests per IP per minute', static func
     same(200, $application->handle(new Request('GET', '/api/openapi.json', [], [], [], 'rate-test'))->status);
 });
 
-test('Swagger has local assets and an isolated CSP and is disabled by default in production', static function () use ($root, $config): void {
+test('API explorer has local assets and an isolated CSP and is disabled by default in production', static function () use ($root, $config): void {
     $application = new Application($root, $config);
     $docs = $application->handle(new Request('GET', '/api/docs'));
     same(200, $docs->status);
-    check(str_contains($docs->body, 'swagger-ui-bundle.js'));
+    check(str_contains($docs->body, '/assets/js/api-docs.js'));
+    check(!str_contains($docs->body, 'swagger-ui'));
     check(!str_contains($docs->body, 'https://'));
     check(str_contains($docs->headers['Content-Security-Policy'], "script-src 'self'"));
     check(!str_contains($docs->headers['Content-Security-Policy'], "'unsafe-eval'"));
+    check(!str_contains($docs->headers['Content-Security-Policy'], "'unsafe-inline'"));
     $production = new Application($root, array_replace($config, ['environment' => 'production']));
     same(404, $production->handle(new Request('GET', '/api/docs'))->status);
     same(404, $production->handle(new Request('GET', '/api/openapi.json'))->status);

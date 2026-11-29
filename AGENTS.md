@@ -23,9 +23,7 @@ It is not a Laravel or CodeIgniter compatibility layer.
 - Keep maintained UI, CLI output, diagnostics, emails, generated code,
   comments, tests, and documentation in **US English**. HTML uses `en-US`.
   Data formatting in another locale does not translate framework messages.
-- Keep third-party licenses intact. The locally vendored Swagger UI is an
-  intentional frontend exception, not permission to add PHP dependencies
-  or introduce a CDN/npm requirement.
+- Keep third-party licenses intact; do not introduce a CDN/npm requirement.
 - Preserve local configuration and user data. Never overwrite a real
   `.env`, rotate a live key, migrate a real database, or send external mail
   or AI requests simply to validate a change.
@@ -135,8 +133,8 @@ Use [HomeController](app/controllers/HomeController.php) and
   and refresh behavior. Refresh actions must not perform the protected mutation.
   Keep validation errors and safe old values visible; never repopulate passwords.
 - Put application CSS and JS in separate
-  [CSS](public/assets/css/) and [JS](public/assets/js/) folders. Keep Swagger's
-  vendored assets separate. Never serve the root artwork directory.
+  [CSS](public/assets/css/) and [JS](public/assets/js/) folders.
+  Never serve the root artwork directory.
 
 ## 6. Authentication, API, and authorization boundaries
 
