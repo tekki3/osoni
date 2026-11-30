@@ -281,6 +281,209 @@ test('PDF A4 orientation and margins control wrapping and pagination', static fu
     raises(static fn () => Documents::pdf()->margins(0, 290, 0, 290)->table(['a', 'b'], []), InvalidArgumentException::class);
 });
 
+test('PDF positioned text, colors, shapes, and explicit page breaks retain vector content', static function (): void {
+    $pdf = Documents::pdf()->style(['size' => 12, 'color' => '#FF0000', 'bold' => true])
+        ->text('Hi', ['x' => 40, 'y' => 50, 'width' => 100, 'align' => 'right'])
+        ->line(40, 70, 200, 70, '#0000FF', 2)
+        ->rectangle(40, 80, 40, 20, '#00FF00')
+        ->text('Pad', ['x' => 40, 'y' => 100, 'width' => 100, 'size' => 10, 'spacing' => 2,
+            'padding' => 3, 'background' => '#EEEEEE'])
+        ->pageBreak()->text('Continued')->build()->contents;
+    check(str_contains($pdf, '1 0 0 rg BT /F2 12 Tf 1 0 0 1 125.6 779.89 Tm (Hi)'));
+    check(str_contains($pdf, '0 0 1 RG 2 w 40 771.89 m 200 771.89 l S'));
+    check(str_contains($pdf, '0 1 0 rg 40 741.89 40 20 re f'));
+    check(str_contains($pdf, '0.9333 0.9333 0.9333 rg 40 723.89 100 18 re f'));
+    check(str_contains($pdf, '1 0 0 1 43 728.89 Tm (Pad)'));
+    check(str_contains($pdf, '/Type /Pages /Count 2'));
+    raises(static fn () => Documents::pdf()->style(['color' => 'red']), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->text('x', ['align' => 'justify']), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->text('x', ['x' => 590, 'width' => 20]), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->rectangle(0, 0, 0, 10, '#000000'), InvalidArgumentException::class);
+});
+
+test('PDF proportional font families use their real widths and remain searchable with legacy content', static function (): void {
+    $pdf = Documents::pdf()->style(['font' => 'sans', 'size' => 10])
+        ->text('Wi', ['x' => 20, 'y' => 30, 'width' => 100, 'align' => 'right'])
+        ->text('iiiiii WWWWWW', ['width' => 40])
+        ->text("Ελληνικά α\u{0301}", ['font' => 'serif', 'bold' => true])
+        ->paragraph('Legacy content')->build()->contents;
+    check(str_contains($pdf, '/BaseFont /DejaVuSans'));
+    check(str_contains($pdf, '/BaseFont /DejaVuSerif-Bold'));
+    check(str_contains($pdf, '/FontFile2'));
+    check(str_contains($pdf, '/ToUnicode'));
+    $font = Osoni\Documents\PdfFont::load(false, 'sans');
+    $expectedX = 120 - ($font->advance(ord('W')) + $font->advance(ord('i'))) / 100;
+    $expectedX = rtrim(rtrim(sprintf('%.4F', $expectedX), '0'), '.');
+    check(str_contains($pdf, '/F3 10 Tf 1 0 0 1 ' . $expectedX . ' 801.89 Tm'));
+    check(str_contains($pdf, '/F6 10 Tf'));
+    check(str_contains($pdf, '/ActualText <FEFF03B10301>'));
+    check(substr_count($pdf, '/F3 10 Tf') >= 3);
+    preg_match('/\/F6 10 Tf 1 0 0 1 [\d.]+ ([\d.]+) Tm/', $pdf, $serif);
+    preg_match('/\/F1 11 Tf 1 0 0 1 [\d.]+ ([\d.]+) Tm/', $pdf, $legacy);
+    check((float) $serif[1] - (float) $legacy[1] >= 15);
+    raises(static fn () => Documents::pdf()->style(['font' => 'unknown']), InvalidArgumentException::class);
+});
+
+test('PDF embeds aspect-preserving PNG images alongside Unicode fonts', static function (): void {
+    $path = dirname(__DIR__) . '/public/assets/images/osoni-logo.png';
+    if (!function_exists('imagecreatefromstring') || !function_exists('gzcompress')) {
+        raises(static fn () => Documents::pdf()->image($path), RuntimeException::class);
+        return;
+    }
+    $info = getimagesize($path);
+    $pdf = Documents::pdf()->footer('Page {page}', 20)
+        ->image($path, ['x' => 20, 'y' => 30, 'width' => 100, 'height' => 40])
+        ->text('Καλημέρα')->table(['A'], [['B']], ['size' => 10])->build()->contents;
+    check(str_contains($pdf, '/Subtype /Image'));
+    check(str_contains($pdf, '/Subtype /Type0'));
+    $scale = min(100 / $info[0], 40 / $info[1]);
+    $expectedWidth = rtrim(rtrim(sprintf('%.4F', $info[0] * $scale), '0'), '.');
+    $expectedHeight = rtrim(rtrim(sprintf('%.4F', $info[1] * $scale), '0'), '.');
+    check(str_contains($pdf, 'q ' . $expectedWidth . ' 0 0 ' . $expectedHeight . ' '));
+    preg_match('/startxref\n(\d+)\n%%EOF/', $pdf, $start);
+    $xref = substr($pdf, (int) $start[1]);
+    preg_match('/xref\n0 (\d+)\n/', $xref, $size);
+    $entries = explode("\n", $xref);
+    for ($id = 1; $id < (int) $size[1]; $id++) {
+        $offset = (int) substr($entries[$id + 2], 0, 10);
+        check(str_starts_with(substr($pdf, $offset), $id . " 0 obj\n"));
+    }
+    raises(static fn () => Documents::pdf()->image('not-a-file.png'), InvalidArgumentException::class);
+});
+
+test('PDF embeds JPEG and preserves PNG transparency', static function (): void {
+    if (!function_exists('imagecreatefromstring') || !function_exists('gzcompress')) {
+        return;
+    }
+    $png = tempnam(sys_get_temp_dir(), 'osoni-png-');
+    $jpeg = tempnam(sys_get_temp_dir(), 'osoni-jpeg-');
+    check(is_string($png) && is_string($jpeg));
+    try {
+        $image = imagecreatetruecolor(2, 1);
+        imagealphablending($image, false);
+        imagesavealpha($image, true);
+        imagesetpixel($image, 0, 0, imagecolorallocatealpha($image, 255, 0, 0, 127));
+        imagesetpixel($image, 1, 0, imagecolorallocatealpha($image, 0, 255, 0, 0));
+        check(imagepng($image, $png));
+        check(imagejpeg($image, $jpeg));
+        $pdf = Documents::pdf()->image($png, ['width' => 80])->image($jpeg, ['width' => 40])->build()->contents;
+        check(str_contains($pdf, '/SMask '));
+        preg_match('/\/SMask (\d+) 0 R/', $pdf, $mask);
+        preg_match('/\n' . $mask[1] . ' 0 obj\n.*?stream\n(.*?)\nendstream/s', $pdf, $stream);
+        same("\x00\xFF", gzuncompress($stream[1]));
+        check(str_contains($pdf, '/Filter /DCTDecode'));
+        check(str_contains($pdf, 'q 80 0 0 40 '));
+        check(str_contains($pdf, 'q 40 0 0 20 '));
+    } finally {
+        unlink($png);
+        unlink($jpeg);
+    }
+});
+
+test('PDF styled tables repeat headers and keep flowing content above running footers', static function (): void {
+    $rows = [];
+    for ($index = 0; $index < 80; $index++) {
+        $rows[] = ['Item ' . $index, str_repeat('wrapped words ', $index === 5 ? 500 : 5), (string) $index];
+    }
+    $pdf = Documents::pdf()->margins(30, 40, 30, 40)
+        ->header(['Organization', 'Report'], 24, ['size' => 9, 'spacing' => 2])
+        ->table(['Item', 'Details', 'Total'], $rows, [
+            'widths' => [1, 4, 1], 'align' => ['left', 'left', 'right'], 'size' => 10,
+            'padding' => 3, 'spacing' => 2, 'headerBackground' => '#123456', 'headerColor' => '#FFFFFF',
+        ])
+        ->footer(['Left', 'Middle', 'Page {page} of {pages}'], 24, ['size' => 9, 'spacing' => 2])
+        ->build()->contents;
+    preg_match('/\/Type \/Pages \/Count (\d+)/', $pdf, $match);
+    $count = (int) $match[1];
+    check($count > 2);
+    same($count, substr_count($pdf, '(Item) Tj'));
+    same($count, substr_count($pdf, '(Organization) Tj'));
+    for ($page = 1; $page <= $count; $page++) {
+        check(str_contains($pdf, '(Page ' . $page . ' of ' . $count . ') Tj'));
+    }
+    preg_match_all('/ 1 0 0 1 [\d.]+ ([\d.]+) Tm \((?:Item \d+|wrapped)/', $pdf, $positions);
+    check(count($positions[1]) > 80);
+    foreach ($positions[1] as $position) {
+        check((float) $position >= 54);
+    }
+    raises(static fn () => Documents::pdf()->table(['A', 'B'], [['x', 'y']], ['widths' => [1]]), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->footer('too tall', 2), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->footer(str_repeat('x', 500), 20)->build(), InvalidArgumentException::class);
+});
+
+test('PDF table rows move intact to the next page when they fit there', static function (): void {
+    $pdf = Documents::pdf()->margins(30, 40, 30, 40)->footer('Footer', 20);
+    for ($index = 0; $index < 44; $index++) {
+        $pdf->text('Filler', ['size' => 11, 'spacing' => 5]);
+    }
+    $contents = $pdf->table(['Header'], [["Line A\nLine B\nLine C"]], [
+        'size' => 10, 'spacing' => 2, 'padding' => 3,
+    ])->build()->contents;
+    preg_match_all('/\/Type \/Page \/Parent 2 0 R.*?\/Contents (\d+) 0 R/', $contents, $refs);
+    same(2, count($refs[1]));
+    foreach ($refs[1] as $index => $id) {
+        preg_match('/\n' . $id . ' 0 obj\n<< \/Length \d+ >>\nstream\n(.*?)endstream/s', $contents, $stream);
+        same(1, substr_count($stream[1], '(Header)'));
+        foreach (['Line A', 'Line B', 'Line C'] as $line) {
+            same($index, substr_count($stream[1], '(' . $line . ')'));
+        }
+    }
+});
+
+test('PDF columns flow across pages and text blocks can be kept together', static function (): void {
+    $pdf = Documents::pdf()->margins(30, 40, 30, 40)
+        ->footer('Page {page}', 20, ['size' => 9, 'spacing' => 2]);
+    for ($index = 0; $index < 45; $index++) {
+        $pdf->text('Filler', ['size' => 11, 'spacing' => 5]);
+    }
+    $pdf->text("Total A\nTotal B\nTotal C", ['keepTogether' => true])
+        ->columns([str_repeat('alpha ', 1000), "Right block\nSecond line"], [
+            'widths' => [3, 1], 'align' => ['left', 'right'], 'size' => 10, 'padding' => 2,
+        ]);
+    $contents = $pdf->build()->contents;
+    preg_match('/\/Type \/Pages \/Count (\d+)/', $contents, $pages);
+    check((int) $pages[1] > 2);
+    preg_match_all('/\/Type \/Page \/Parent 2 0 R.*?\/Contents (\d+) 0 R/', $contents, $refs);
+    $pageStreams = [];
+    foreach ($refs[1] as $id) {
+        preg_match('/\n' . $id . ' 0 obj\n<< \/Length \d+ >>\nstream\n(.*?)endstream/s', $contents, $match);
+        $pageStreams[] = $match[1];
+    }
+    check(!str_contains($pageStreams[0], '(Total A)'));
+    check(str_contains($pageStreams[1], '(Total A)'));
+    check(str_contains($pageStreams[1], '(Total B)'));
+    check(str_contains($pageStreams[1], '(Total C)'));
+    check(str_contains($contents, '(Right block)'));
+    raises(static fn () => Documents::pdf()->columns(['a', new stdClass()]), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->text('x', ['y' => 10, 'keepTogether' => true]), InvalidArgumentException::class);
+});
+
+test('PDF repeats positioned decorations on every page without moving body text', static function (): void {
+    $pdf = Documents::pdf()->header('Header', 40)->footer('Footer {page}', 20)
+        ->repeatOnPages(static function (Osoni\Documents\PdfDocument $page): void {
+            $page->line(42, 60, 200, 60, '#123456')
+                ->rectangle(0, 830, 595, 10, '#123456')
+                ->text('Σ {page} / {pages}', ['x' => 42, 'y' => 42, 'width' => 150, 'size' => 9]);
+        });
+    for ($index = 0; $index < 80; $index++) {
+        $pdf->text('Body line');
+    }
+    $contents = $pdf->build()->contents;
+    same($contents, $pdf->build()->contents);
+    preg_match('/\/Type \/Pages \/Count (\d+)/', $contents, $pages);
+    $count = (int) $pages[1];
+    check($count > 1);
+    same($count, substr_count($contents, ' 595 10 re f'));
+    raises(static fn () => Documents::pdf()->repeatOnPages(static fn ($page) => $page->text('Not positioned')), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->repeatOnPages(static fn ($page) => $page->pageBreak()), InvalidArgumentException::class);
+    if (function_exists('imagecreatefromstring') && function_exists('gzcompress')) {
+        $logo = dirname(__DIR__) . '/public/assets/images/osoni-logo.png';
+        $withLogo = Documents::pdf()->repeatOnPages(static fn ($page) => $page->image($logo, ['x' => 42, 'y' => 10, 'width' => 20]))
+            ->text('First')->pageBreak()->text('Second')->build()->contents;
+        same(2, substr_count($withLogo, '/Im0 Do'));
+    }
+});
+
 test('PDF embeds searchable Greek and Cyrillic text in headings, paragraphs, and wrapped tables', static function (): void {
     $document = Documents::pdf()
         ->heading('Έκθεση Привет')

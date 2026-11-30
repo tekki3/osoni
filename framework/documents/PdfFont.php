@@ -8,26 +8,35 @@ use RuntimeException;
 /** @internal */
 final class PdfFont
 {
-    /** @var array<int, self> */
+    /** @var array<string, self> */
     private static array $fonts = [];
     private int $cmap;
     private int $segments;
+    private int $unitsPerEm;
+    private int $metrics;
+    private int $metricCount;
     /** @var array<int, int> */
     private array $glyphs = [];
 
     private function __construct(public readonly string $contents)
     {
         $tables = $this->u16(4);
-        $cmapTable = 0;
+        $tablesByName = [];
         for ($index = 0; $index < $tables; $index++) {
             $record = 12 + $index * 16;
-            if (substr($contents, $record, 4) === 'cmap') {
-                $cmapTable = $this->u32($record + 8);
-                break;
+            $tablesByName[substr($contents, $record, 4)] = $this->u32($record + 8);
+        }
+        foreach (['cmap', 'head', 'hhea', 'hmtx'] as $name) {
+            if (empty($tablesByName[$name])) {
+                throw new RuntimeException('The bundled PDF font is missing required tables.');
             }
         }
-        if ($cmapTable === 0) {
-            throw new RuntimeException('The bundled PDF font has no character map.');
+        $cmapTable = $tablesByName['cmap'];
+        $this->unitsPerEm = $this->u16($tablesByName['head'] + 18);
+        $this->metricCount = $this->u16($tablesByName['hhea'] + 34);
+        $this->metrics = $tablesByName['hmtx'];
+        if ($this->unitsPerEm === 0 || $this->metricCount === 0) {
+            throw new RuntimeException('The bundled PDF font has invalid metrics.');
         }
         $count = $this->u16($cmapTable + 2);
         for ($index = 0; $index < $count; $index++) {
@@ -44,14 +53,19 @@ final class PdfFont
         throw new RuntimeException('The bundled PDF font has no Unicode character map.');
     }
 
-    public static function load(bool $bold): self
+    public static function load(bool $bold, string $family = 'mono'): self
     {
-        $index = (int) $bold;
+        $names = ['mono' => 'DejaVuSansMono', 'sans' => 'DejaVuSans', 'serif' => 'DejaVuSerif'];
+        if (!isset($names[$family])) {
+            throw new RuntimeException('Unknown PDF font family.');
+        }
+        $index = $family . (int) $bold;
         if (!isset(self::$fonts[$index])) {
-            $path = __DIR__ . '/fonts/DejaVuSansMono' . ($bold ? '-Bold' : '') . '.ttf';
+            $path = __DIR__ . '/fonts/' . $names[$family] . ($bold ? '-Bold' : '') . '.ttf';
             if (!is_file($path) || !is_readable($path)) {
                 throw new RuntimeException('The bundled PDF font is missing or unreadable.');
             }
+
             $contents = file_get_contents($path);
             if ($contents === false) {
                 throw new RuntimeException('Cannot read the bundled PDF font.');
@@ -59,6 +73,16 @@ final class PdfFont
             self::$fonts[$index] = new self($contents);
         }
         return self::$fonts[$index];
+    }
+
+    public function advance(int $code): int
+    {
+        $glyph = $this->glyph($code);
+        if ($glyph === 0) {
+            throw new \InvalidArgumentException(sprintf('The PDF font does not support U+%04X.', $code));
+        }
+        $index = min($glyph, $this->metricCount - 1);
+        return (int) round($this->u16($this->metrics + $index * 4) * 1000 / $this->unitsPerEm);
     }
 
     public function glyph(int $code): int

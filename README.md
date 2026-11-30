@@ -3355,7 +3355,7 @@ or PHP packages. This feature is a PHP API, not a set of CLI commands.
 | `Documents::json($data)` | `.json` | JSON-serializable values, pretty-printed UTF-8 |
 | `Documents::csv($rows)` | `.csv` | Iterable lists of scalar cells, configurable delimiter |
 | `Documents::xml($data, 'report')` | `.xml` | Nested arrays mapped to elements |
-| `Documents::pdf()` | `.pdf` | Headings, paragraphs, fixed-width tables, automatic pagination |
+| `Documents::pdf()` | `.pdf` | Text, images, vector graphics, columns, tables, automatic pagination |
 | `Documents::excel()` | `.xlsx` | Multiple named worksheets and typed cells |
 | `Documents::word()` | `.docx` | Headings, paragraphs, and bordered tables |
 
@@ -3538,20 +3538,79 @@ $file = Documents::pdf()
 ```
 
 Requires native `iconv`. The writer produces PDF 1.4 with A4 pages, wrapped
-text, and automatic page breaks. Windows-1252-only documents use standard
-Courier/Courier-Bold. When Greek or Cyrillic text is present, the writer embeds
-the bundled DejaVu Sans Mono regular and bold fonts with searchable Unicode text.
+text, and automatic page breaks. The legacy monospaced layout uses standard
+Courier/Courier-Bold for Windows-1252-only documents. Greek/Cyrillic text and
+the proportional families use bundled DejaVu fonts with searchable Unicode text.
 Headings support levels 1 through 3. Tables use fixed-width text columns
 with separators, support 1 to 10 columns, and wrap long cell values.
-Table rows may span pages; PDF table headers are not repeated automatically.
+The original two-argument table keeps its fixed-width text layout; rows may
+span pages and headers are not repeated. For styled, page-aware tables, pass
+an options array:
+
+```php
+$file = Documents::pdf()
+    ->margins(36, 42, 36, 42)
+    ->style(['font' => 'sans', 'size' => 10, 'color' => '#263445', 'spacing' => 4])
+    ->header('Example Organization', 25, ['bold' => true])
+    ->footer(['Example Organization', 'Private', 'Page {page} of {pages}'], 30, ['size' => 9])
+    ->text('Overview', ['size' => 18, 'bold' => true])
+    ->columns(["First block\nMore information", "Second block\nMore information"], [
+        'widths' => [2, 1], 'align' => ['left', 'right'], 'padding' => 4,
+    ])
+    ->table(['Description', 'Amount'], [['Service', '100.00']], [
+        'widths' => [4, 1], 'align' => ['left', 'right'],
+        'padding' => 5, 'headerBackground' => '#245E80', 'headerColor' => '#FFFFFF',
+    ])
+    ->text("Summary\n100.00", ['align' => 'right', 'keepTogether' => true])
+    ->build();
+```
+
+Coordinates, dimensions, margins, padding, and spacing are in PDF points
+(72 per inch). `text()` flows by default; `x`, `y`, and `width` position a text
+box with a top-left origin. Positioned elements are drawn on the current page
+without moving the flow cursor. `padding` and `background` can add a colored
+box around each wrapped text line. `line($x1, $y1, $x2, $y2, $color, $width)` and
+`rectangle($x, $y, $width, $height, $color)` draw vector graphics. Colors use
+`#RRGGBB`. `style()` sets defaults for new `text()`, `columns()`, styled tables,
+headers and footers; per-element options override them. The `font` option
+selects `mono`, `sans`, or `serif`; `size` and `bold` select its size and weight.
+
+`image($path, $options)` embeds a local JPEG or PNG; `width` and `height`
+form an aspect-preserving bounding box. Supply `x` and `y` for absolute
+placement, or omit `y` to flow the image. `align` selects left, center, or
+right when `x` is omitted. JPEG must be 8-bit RGB or grayscale; PNG requires native
+`gd` and `zlib`. Images are limited to 20 MiB and four million pixels.
+
+Styled tables use relative column weights in `widths`, per-column `align`,
+`padding`, `font`, `size`, `bold`, `spacing`, `color`, `headerBackground`, `headerColor`,
+and `repeatHeader` (default true). `showHeader` can disable the header.
+Rows move intact to the next page when possible; oversized rows split and the
+header repeats. `columns()` uses the same width, alignment, padding and text
+options for side-by-side text blocks. Long blocks continue onto later pages.
+Use `pageBreak()` for an explicit break or `keepTogether` on flowing `text()`
+to keep a block together when it fits a page.
+
+Headers and footers reserve their specified height inside the margins and
+repeat on every page. They accept one string or a list of up to six text
+columns; `{page}` and `{pages}` are substituted during `build()`. Use
+`repeatOnPages(static function (PdfDocument $page): void { ... })` to repeat
+absolute text, images, lines and rectangles, including a logo or accent bar.
+Configure geometry first. Absolute elements can overlap other content, so
+reserve enough header or footer height and position them deliberately.
+A complete runnable example with dummy data, a logo, columns,
+table, totals, footer and accent bar is in
+[pdf-business-document.php](docs/examples/pdf-business-document.php):
+
+```sh
+php docs/examples/pdf-business-document.php > example.pdf
+```
 
 Supported text includes Windows-1252, common Greek and Cyrillic characters,
-and supported combining marks. Glyphs missing from either bundled font and
+and supported combining marks. Glyphs missing from the applicable bundled fonts and
 other scripts throw explicitly rather than producing substituted text; use
 Word for broader Unicode content. Combining marks must follow a character.
-Embedded fonts increase the size of multilingual PDFs. This is not an
-HTML-to-PDF renderer and does not provide images, complex text shaping or
-layouts, encryption, digital signatures, or PDF/A.
+Embedded fonts increase PDF size. This is not an HTML-to-PDF renderer and
+does not provide complex text shaping, encryption, digital signatures, or PDF/A.
 
 All six formats are assembled in memory; iterable input does not make the
 result a streaming export. Office packages also use private temporary files,
