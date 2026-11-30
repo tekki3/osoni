@@ -256,6 +256,31 @@ test('PDF export has correct xref offsets, stream lengths, pagination, escaping,
     raises(static fn () => Documents::pdf()->table(['One'], [['a', 'b']]), InvalidArgumentException::class);
 });
 
+test('PDF A4 orientation and margins control wrapping and pagination', static function (): void {
+    $pdf = Documents::pdf()->page('landscape')->margins(30, 50, 40, 60);
+    for ($index = 0; $index < 50; $index++) {
+        $pdf->paragraph('Row ' . $index);
+    }
+    $contents = $pdf->build()->contents;
+    check(str_contains($contents, '/MediaBox [0 0 841.89 595.28]'));
+    preg_match_all('/ 1 0 0 1 ([\d.]+) ([\d.]+) Tm/', $contents, $positions, PREG_SET_ORDER);
+    check(count($positions) > 50);
+    same(554.28, (float) $positions[0][2]);
+    foreach ($positions as $position) {
+        same(60.0, (float) $position[1]);
+        check((float) $position[2] <= 565.28 && (float) $position[2] >= 40);
+    }
+    preg_match('/\/Type \/Pages \/Count (\d+)/', $contents, $pages);
+    check((int) $pages[1] > 1);
+    $narrow = Documents::pdf()->margins(42, 250, 42, 250)->paragraph(str_repeat('x', 30))->build()->contents;
+    check(substr_count($narrow, ' Tj ET') >= 3);
+    raises(static fn () => Documents::pdf()->page('square'), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->margins(0, INF, 0, 0), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->margins(500, 0, 400, 0), InvalidArgumentException::class);
+    raises(static fn () => Documents::pdf()->paragraph('text')->page('landscape'), LogicException::class);
+    raises(static fn () => Documents::pdf()->margins(0, 290, 0, 290)->table(['a', 'b'], []), InvalidArgumentException::class);
+});
+
 test('PDF embeds searchable Greek and Cyrillic text in headings, paragraphs, and wrapped tables', static function (): void {
     $document = Documents::pdf()
         ->heading('Έκθεση Привет')

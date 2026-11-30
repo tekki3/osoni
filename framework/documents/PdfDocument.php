@@ -12,6 +12,40 @@ final class PdfDocument
 {
     /** @var list<array{text: string, size: int, bold: bool}> */
     private array $lines = [];
+    private float $pageWidth = 595.28;
+    private float $pageHeight = 841.89;
+    private float $topMargin = 41.89;
+    private float $rightMargin = 42.28;
+    private float $bottomMargin = 42;
+    private float $leftMargin = 42;
+    private bool $customGeometry = false;
+
+    public function page(string $orientation = 'portrait'): self
+    {
+        $this->ensureEmpty();
+        if (!in_array($orientation, ['portrait', 'landscape'], true)) {
+            throw new InvalidArgumentException('PDF orientation must be portrait or landscape.');
+        }
+        $width = $orientation === 'portrait' ? 595.28 : 841.89;
+        $height = $orientation === 'portrait' ? 841.89 : 595.28;
+        $this->validateGeometry($width, $height, $this->topMargin, $this->rightMargin, $this->bottomMargin, $this->leftMargin);
+        $this->pageWidth = $width;
+        $this->pageHeight = $height;
+        $this->customGeometry = true;
+        return $this;
+    }
+
+    public function margins(float $top, float $right, float $bottom, float $left): self
+    {
+        $this->ensureEmpty();
+        $this->validateGeometry($this->pageWidth, $this->pageHeight, $top, $right, $bottom, $left);
+        $this->topMargin = $top;
+        $this->rightMargin = $right;
+        $this->bottomMargin = $bottom;
+        $this->leftMargin = $left;
+        $this->customGeometry = true;
+        return $this;
+    }
 
     public function heading(string $text, int $level = 1): self
     {
@@ -40,7 +74,11 @@ final class PdfDocument
                 throw new InvalidArgumentException('Table headers must be strings.');
             }
         }
-        $width = intdiv(85 - (count($headers) - 1) * 3, count($headers));
+        $characters = (int) floor(($this->pageWidth - $this->leftMargin - $this->rightMargin) / 6);
+        $width = intdiv($characters - (count($headers) - 1) * 3, count($headers));
+        if ($width < 1) {
+            throw new InvalidArgumentException('PDF table columns do not fit within the page margins.');
+        }
         $lines = self::tableLines($headers, $width, true);
         foreach ($rows as $row) {
             Documents::row($row);
@@ -58,7 +96,7 @@ final class PdfDocument
     {
         $pages = [];
         $stream = '';
-        $y = 800;
+        $y = $this->pageHeight - $this->topMargin;
         $unicode = false;
         foreach ($this->lines as $line) {
             if (self::needsUnicode($line['text'])) {
@@ -69,10 +107,10 @@ final class PdfDocument
         $characters = [];
         foreach ($this->lines as $line) {
             $height = $line['size'] + 5;
-            if ($y - $height < 42) {
+            if ($y - $height < $this->bottomMargin) {
                 $pages[] = $stream;
                 $stream = '';
-                $y = 800;
+                $y = $this->pageHeight - $this->topMargin;
             }
             if ($unicode) {
                 $chunks = [];
@@ -118,8 +156,9 @@ final class PdfDocument
                 $escaped = str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $encoded);
                 $text = '(' . $escaped . ') Tj';
             }
+            $baseline = $this->customGeometry ? $y - $line['size'] : $y;
             $stream .= 'BT /' . ($line['bold'] ? 'F2' : 'F1') . ' ' . $line['size']
-                . ' Tf 1 0 0 1 42 ' . $y . ' Tm ' . $text . " ET\n";
+                . ' Tf 1 0 0 1 ' . self::number($this->leftMargin) . ' ' . self::number($baseline) . ' Tm ' . $text . " ET\n";
             $y -= $height;
         }
         $pages[] = $stream;
@@ -137,7 +176,8 @@ final class PdfDocument
         foreach ($pages as $index => $content) {
             $id = 5 + $index * 2;
             $kids[] = $id . ' 0 R';
-            $objects[$id] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89]'
+            $objects[$id] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '
+                . self::number($this->pageWidth) . ' ' . self::number($this->pageHeight) . ']'
                 . ' /Resources << /Font << ' . $fonts . ' >> >> /Contents ' . ($id + 1) . ' 0 R >>';
             $objects[$id + 1] = '<< /Length ' . strlen($content) . " >>\nstream\n" . $content . 'endstream';
         }
@@ -197,11 +237,35 @@ final class PdfDocument
     private function append(string $text, int $size, bool $bold): void
     {
         $text = self::encode($text);
-        $width = (int) floor(511 / ($size * 0.6));
+        $width = max(1, (int) floor(($this->pageWidth - $this->leftMargin - $this->rightMargin) / ($size * 0.6)));
         foreach (self::wrap($text, $width) as $line) {
             $this->lines[] = ['text' => $line, 'size' => $size, 'bold' => $bold];
         }
         $this->lines[] = ['text' => '', 'size' => 5, 'bold' => false];
+    }
+
+    private function ensureEmpty(): void
+    {
+        if ($this->lines !== []) {
+            throw new \LogicException('Configure PDF page geometry before adding content.');
+        }
+    }
+
+    private function validateGeometry(float $width, float $height, float $top, float $right, float $bottom, float $left): void
+    {
+        foreach ([$top, $right, $bottom, $left] as $margin) {
+            if (!is_finite($margin) || $margin < 0) {
+                throw new InvalidArgumentException('PDF margins must be finite nonnegative numbers of points.');
+            }
+        }
+        if ($left + $right + 10.8 > $width || $top + $bottom + 23 > $height) {
+            throw new InvalidArgumentException('PDF margins leave insufficient space for content.');
+        }
+    }
+
+    private static function number(float $number): string
+    {
+        return rtrim(rtrim(sprintf('%.4F', $number), '0'), '.');
     }
 
     private static function encode(string $text): string

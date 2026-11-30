@@ -3527,6 +3527,16 @@ $file = Documents::pdf()
 return $file->download('report.pdf');
 ```
 
+For landscape A4 and custom margins, configure geometry before adding content:
+
+```php
+$file = Documents::pdf()
+    ->page('landscape')
+    ->margins(36, 48, 36, 48) // top, right, bottom, left, in PDF points
+    ->heading('Overview')
+    ->build();
+```
+
 Requires native `iconv`. The writer produces PDF 1.4 with A4 pages, wrapped
 text, and automatic page breaks. Windows-1252-only documents use standard
 Courier/Courier-Bold. When Greek or Cyrillic text is present, the writer embeds
