@@ -20,6 +20,13 @@ previous release.
 - **Greek and Cyrillic PDF text:** supported characters use embedded DejaVu Sans
   Mono fonts and searchable Unicode mappings. Unsupported characters and
   missing glyphs are rejected; complex text shaping is not supported.
+- **A4 PDF layouts:** create portrait or landscape documents with custom
+  margins, positioned and flowing text, JPEG and PNG images, vector graphics,
+  colors, and monospaced, sans-serif, or serif fonts. Columns, styled tables,
+  repeating headers and footers, page numbers, and automatic pagination
+  support reusable business-document layouts. See the
+  [PDF documentation](README.md#pdf-documents) and
+  [example](docs/examples/pdf-business-document.php).
 - **Project wiki:** added an introductory framework overview and documentation
   links.
 
@@ -40,6 +47,9 @@ previous release.
   automatically to existing users.
 - Deploy the bundled PDF fonts and their
   [license](framework/documents/fonts/LICENSE.txt) with the framework. PDFs
-  containing Greek or Cyrillic text are larger because the fonts are embedded.
+  using proportional fonts or Greek or Cyrillic text are larger because the
+  fonts are embedded. PNG images require the native `gd` and `zlib` extensions.
+  Existing two-argument PDF tables retain their original layout; pass table
+  options to use styled tables with repeating headers.
 - Update any custom integrations that reference the removed Swagger UI assets.
   The documentation endpoint remains `/api/docs`.
