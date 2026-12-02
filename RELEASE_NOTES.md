@@ -29,6 +29,13 @@ previous release.
   [example](docs/examples/pdf-business-document.php).
 - **Project wiki:** added an introductory framework overview and documentation
   links.
+- **OsoniMail development capture:** run `php osoni mail:serve` to capture
+  local SMTP messages and inspect them in a browser inbox. It binds only to
+  `127.0.0.1`, is available only with `APP_ENV=local`, retains up to 500 raw
+  messages (10 MiB each) in private storage, and never delivers or forwards
+  mail. Listener ports are configurable with `OSONIMAIL_SMTP_PORT` and
+  `OSONIMAIL_WEB_PORT` or command-line options. The example environment routes
+  application mail to the local capture service.
 
 ### Changed
 
@@ -51,5 +58,9 @@ previous release.
   fonts are embedded. PNG images require the native `gd` and `zlib` extensions.
   Existing two-argument PDF tables retain their original layout; pass table
   options to use styled tables with repeating headers.
+- Existing `.env` files are not changed. To route local app mail into
+  OsoniMail, set `SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`, and
+  `SMTP_ENCRYPTION=none`; use the `OSONIMAIL_*_PORT` settings if you change
+  the capture listener ports. No database migration is needed.
 - Update any custom integrations that reference the removed Swagger UI assets.
   The documentation endpoint remains `/api/docs`.
