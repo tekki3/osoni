@@ -491,6 +491,30 @@ test('IMAP rejects oversized literals before reading the message body', static f
     });
 });
 
+test('Example environment routes local SMTP to OsoniMail and configures its listener ports', static function (): void {
+    global $root;
+    $keys = ['OSONIMAIL_SMTP_PORT', 'OSONIMAIL_WEB_PORT', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_ENCRYPTION'];
+    $original = [];
+    foreach ($keys as $key) {
+        $original[$key] = getenv($key);
+        putenv($key);
+    }
+    try {
+        \Osoni\Env::load($root . '/.env.example');
+        $mail = require $root . '/config/mail.php';
+        same('127.0.0.1', $mail['smtp']['host']);
+        same('1025', $mail['smtp']['port']);
+        same('none', $mail['smtp']['encryption']);
+        same('1025', $mail['capture']['smtp_port']);
+        same('8025', $mail['capture']['web_port']);
+    } finally {
+        foreach ($original as $key => $value) {
+            putenv($value === false ? $key : $key . '=' . $value);
+        }
+        \Osoni\Env::load($root . '/.env');
+    }
+});
+
 test('CLI mail:fetch stores incoming mail and mail commands validate input', static function (): void {
     $raw = (new Message('sender@example.test', ['a@example.test'], 'CLI IMAP', 'x'))->wire();
     mailFixture(['protocol' => 'imap', 'messages' => ['1' => base64_encode($raw)]], static function (array $settings): void {
@@ -582,4 +606,7 @@ test('mail:serve validates development mode and port options', static function (
     $production = $config;
     $production['environment'] = 'production';
     raises(static fn () => (new Osoni\Console(new Application($temp, $production)))->run(['mail:serve']), RuntimeException::class);
+    $invalidConfig = $config;
+    $invalidConfig['mail'] = ['capture' => ['smtp_port' => '25', 'web_port' => '8025']];
+    raises(static fn () => (new Osoni\Console(new Application($temp, $invalidConfig)))->run(['mail:serve']), RuntimeException::class);
 });

@@ -10,7 +10,6 @@ $app = new \Osoni\Application($argv[1], [
     'debug' => false,
     'secure_cookie' => false,
     'database' => ['driver' => 'sqlite', 'database' => ':memory:'],
+    'mail' => ['capture' => ['smtp_port' => $argv[2], 'web_port' => $argv[3]]],
 ]);
-exit((new \Osoni\Console($app))->run([
-    'mail:serve', '--smtp-port=' . $argv[2], '--web-port=' . $argv[3],
-]));
+exit((new \Osoni\Console($app))->run(['mail:serve']));

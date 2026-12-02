@@ -20,7 +20,14 @@ final class MailCaptureConsole
         if (($this->app->config['environment'] ?? 'production') !== 'local') {
             throw new RuntimeException('mail:serve is available only when APP_ENV=local.');
         }
-        $ports = ['smtp-port' => 1025, 'web-port' => 8025];
+        $capture = $this->app->config['mail']['capture'] ?? [];
+        if (!is_array($capture)) {
+            throw new RuntimeException('OsoniMail capture configuration must be an array.');
+        }
+        $ports = [
+            'smtp-port' => self::configuredPort($capture['smtp_port'] ?? '1025', 'OSONIMAIL_SMTP_PORT'),
+            'web-port' => self::configuredPort($capture['web_port'] ?? '8025', 'OSONIMAIL_WEB_PORT'),
+        ];
         $seen = [];
         foreach ($arguments as $argument) {
             if (!preg_match('/^--(smtp-port|web-port)=([0-9]{1,5})$/D', $argument, $match)) {
@@ -41,5 +48,13 @@ final class MailCaptureConsole
         }
         $store = new MailCaptureStore($this->app->root, $this->app->storagePath);
         (new MailCaptureServer($store))->run($ports['smtp-port'], $ports['web-port']);
+    }
+
+    private static function configuredPort(mixed $value, string $setting): int
+    {
+        if (!is_string($value) || !ctype_digit($value) || (int) $value < 1024 || (int) $value > 65535) {
+            throw new RuntimeException("$setting must be an integer between 1024 and 65535.");
+        }
+        return (int) $value;
     }
 }

@@ -26,4 +26,8 @@ return [
         'mailbox' => Env::get('IMAP_MAILBOX', 'INBOX'),
         'max_bytes' => Env::get('IMAP_MAX_BYTES', '10485760'),
     ],
+    'capture' => [
+        'smtp_port' => Env::get('OSONIMAIL_SMTP_PORT', '1025'),
+        'web_port' => Env::get('OSONIMAIL_WEB_PORT', '8025'),
+    ],
 ];

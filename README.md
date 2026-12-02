@@ -6061,7 +6061,8 @@ already in use, choose different ports:
 php osoni mail:serve --smtp-port=1026 --web-port=8026
 ```
 
-Point your **local development app configuration** at the SMTP listener:
+The `.env.example` already points the local development mail client at the
+capture listener. It also sets the listener ports:
 
 ```dotenv
 APP_ENV=local
@@ -6070,9 +6071,13 @@ SMTP_PORT=1025
 SMTP_ENCRYPTION=none
 SMTP_USERNAME=
 SMTP_PASSWORD=
+OSONIMAIL_SMTP_PORT=1025
+OSONIMAIL_WEB_PORT=8025
 ```
 
-Use the matching SMTP port if you changed it. `mail:serve` is available only
+Keep `SMTP_PORT` and `OSONIMAIL_SMTP_PORT` matched if you change the listener
+port. The `OSONIMAIL_*_PORT` values configure defaults; command-line port
+options override them for one run. `mail:serve` is available only
 with `APP_ENV=local`; it binds to loopback, accepts unauthenticated plaintext
 SMTP, captures instead of delivering, and never forwards messages. Do not
 configure a production application to use it. It needs no database migration.
