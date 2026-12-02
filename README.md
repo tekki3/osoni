@@ -6045,6 +6045,41 @@ for example, for a local SMTP test server. IMAP then requires PREAUTH.
 `SMTP_TIMEOUT` and `IMAP_TIMEOUT` are socket timeouts of 1–300 seconds,
 15 by default. Hosts are DNS names or IPv4 addresses, not URLs.
 
+### Capturing Email During Development
+
+Start the local capture service in a terminal:
+
+```sh
+php osoni mail:serve
+```
+
+Open <http://127.0.0.1:8025>. The SMTP listener uses `127.0.0.1:1025`.
+The command runs in the foreground; stop it with Ctrl+C. If either port is
+already in use, choose different ports:
+
+```sh
+php osoni mail:serve --smtp-port=1026 --web-port=8026
+```
+
+Point your **local development app configuration** at the SMTP listener:
+
+```dotenv
+APP_ENV=local
+SMTP_HOST=127.0.0.1
+SMTP_PORT=1025
+SMTP_ENCRYPTION=none
+SMTP_USERNAME=
+SMTP_PASSWORD=
+```
+
+Use the matching SMTP port if you changed it. `mail:serve` is available only
+with `APP_ENV=local`; it binds to loopback, accepts unauthenticated plaintext
+SMTP, captures instead of delivering, and never forwards messages. Do not
+configure a production application to use it. It needs no database migration.
+Messages are stored under private `STORAGE_PATH/mail-capture` and the newest
+500 are retained, up to 10 MiB each. The inbox displays text and HTML; download
+the raw `.eml` to inspect attachments. HTML is shown in a sandboxed frame.
+
 ### Sending or Queuing from PHP
 
 Through `$app` in routes, or `$this->app` in controllers:

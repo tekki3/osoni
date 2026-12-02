@@ -53,6 +53,7 @@ $commands = [
     'mail:work' => ['Send queued IDs oldest-first in one bounded run, default 50, accepted 1..1000. Stop at the first failure. This is not a persistent daemon; schedule it with cron/Task Scheduler.', 'php osoni mail:work 50'],
     'mail:retry' => ['Requeue failed outgoing mail. --force also permits uncertain/sending recovery, which can duplicate delivery; stop active workers and check SMTP evidence first.', 'php osoni mail:retry 12'],
     'mail:fetch' => ['Read/import up to 1..1000 IMAP messages, default 50, without marking Seen or changing the mailbox. MAIL_LOG controls database import/deduplication.', 'php osoni mail:fetch 10'],
+    'mail:serve' => ['Run a development-only SMTP capture server and browser inbox in the foreground. Requires APP_ENV=local; binds only to 127.0.0.1. Defaults to SMTP 1025 and inbox 8025; optional ports can be overridden. Stores the newest 500 messages, up to 10 MiB each, in private STORAGE_PATH/mail-capture. No database/migration, authentication, TLS, forwarding, or delivery is used. Raw downloads retain attachments; stop with Ctrl+C.', 'php osoni mail:serve'],
     'test' => ['Run isolated native tests, local HTTP, SQLite, local SMTP/IMAP, and AI HTTPS/SSE fixtures. No external email or AI requests are sent. Requires process/socket support and documented extensions.', 'php osoni test'],
     'help' => ['Print usage and the complete current command list. Also the default when no command is supplied. Unknown commands/options and excess arguments fail explicitly.', 'php osoni help'],
 ];

@@ -108,6 +108,20 @@ function mailApp(array $mail = []): Application
     return $app;
 }
 
+function mailCaptureFreePort(): int
+{
+    $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
+    if ($server === false) {
+        throw new RuntimeException("Cannot allocate a local test port: $error ($errno).");
+    }
+    $address = stream_socket_get_name($server, false);
+    fclose($server);
+    if ($address === false) {
+        throw new RuntimeException('Cannot read the local test port.');
+    }
+    return (int) substr(strrchr($address, ':'), 1);
+}
+
 test('Mail migration creates the table and index and rolls back completely', static function (): void {
     global $temp, $root;
     $db = new Database($temp, ['driver' => 'sqlite', 'database' => ':memory:']);
@@ -490,4 +504,82 @@ test('CLI mail:fetch stores incoming mail and mail commands validate input', sta
         raises(static fn () => $app->mail->compose(['to' => ['a@example.test'], 'text' => 'x', 'bcc' => 'b@example.test']), InvalidArgumentException::class);
         raises(static fn () => $app->mail->compose(['to' => [123], 'text' => 'x']), InvalidArgumentException::class);
     });
+});
+
+test('CLI mail:serve captures local SMTP and provides a protected browser inbox', static function (): void {
+    global $root, $temp;
+    $smtpPort = mailCaptureFreePort();
+    do {
+        $webPort = mailCaptureFreePort();
+    } while ($webPort === $smtpPort);
+    $process = proc_open([
+        PHP_BINARY, $root . '/tests/fixtures/mail-capture-server.php', $temp, (string) $smtpPort, (string) $webPort,
+    ], [
+        0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r'],
+        1 => ['pipe', 'w'],
+        2 => ['pipe', 'w'],
+    ], $pipes, $root, null, ['bypass_shell' => true]);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Cannot start the mail capture CLI fixture.');
+    }
+    try {
+        same("osoniMail SMTP capture: 127.0.0.1:$smtpPort\n", fgets($pipes[1]));
+        same("Inbox: http://127.0.0.1:$webPort\n", fgets($pipes[1]));
+        same("Press Ctrl+C to stop.\n", fgets($pipes[1]));
+
+        $message = new Message(
+            'sender@example.test', ['recipient@example.test'], 'Captured <email>',
+            'Plain text body', '<p>HTML body</p>',
+        );
+        (new Smtp([
+            'host' => '127.0.0.1', 'port' => (string) $smtpPort, 'timeout' => '5',
+            'encryption' => 'none', 'username' => '', 'password' => '',
+        ]))->send($message);
+
+        $base = 'http://127.0.0.1:' . $webPort;
+        $inbox = http($base, '/');
+        same(200, $inbox['status']);
+        check(str_contains($inbox['body'], 'Captured &lt;email&gt;'), 'Inbox omits the captured subject.');
+        check(str_contains($inbox['body'], 'sender@example.test'), 'Inbox omits the captured sender.');
+        check(preg_match('~href="/messages/([a-f0-9]{32})"~', $inbox['body'], $match) === 1, 'Inbox has no message link.');
+        $id = $match[1];
+
+        $detail = http($base, '/messages/' . $id);
+        same(200, $detail['status']);
+        check(str_contains($detail['body'], 'sandbox'), 'HTML preview is not sandboxed.');
+        check(str_contains($detail['body'], '&lt;p&gt;HTML body&lt;/p&gt;'), 'HTML body is absent from the preview.');
+        check(!str_contains($detail['body'], '<p>HTML body</p>'), 'Captured HTML escaped into the inbox document.');
+        $raw = http($base, '/messages/' . $id . '/raw');
+        same(200, $raw['status']);
+        same('Plain text body', Mime::parse($raw['body'])['text']);
+
+        $invalidForm = http($base, '/clear', 'POST', '', ['Content-Type: application/x-www-form-urlencoded']);
+        same(403, $invalidForm['status']);
+        check(preg_match('/name="token" value="([a-f0-9]{64})"/', $inbox['body'], $tokenMatch) === 1, 'Inbox has no form token.');
+        $deleted = http($base, '/messages/' . $id . '/delete', 'POST',
+            http_build_query(['token' => $tokenMatch[1]]), ['Content-Type: application/x-www-form-urlencoded']);
+        same(303, $deleted['status']);
+        same(200, http($base, '/')['status']);
+        same([], glob($temp . '/storage/mail-capture/' . $id . '.*') ?: []);
+    } finally {
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_terminate($process);
+        proc_close($process);
+    }
+});
+
+test('mail:serve validates development mode and port options', static function (): void {
+    global $config, $temp;
+    foreach ([
+        ['mail:serve', '--unknown'],
+        ['mail:serve', '--smtp-port=80'],
+        ['mail:serve', '--smtp-port=1025', '--smtp-port=1026'],
+        ['mail:serve', '--smtp-port=8025'],
+    ] as $arguments) {
+        raises(static fn () => console($GLOBALS['app'], $arguments), InvalidArgumentException::class);
+    }
+    $production = $config;
+    $production['environment'] = 'production';
+    raises(static fn () => (new Osoni\Console(new Application($temp, $production)))->run(['mail:serve']), RuntimeException::class);
 });

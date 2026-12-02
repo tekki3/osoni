@@ -65,6 +65,7 @@ Usage: php osoni <command> [name] [--force]
   mail:work [limit]          Send queued emails; stop on the first error
   mail:retry ID [--force]     Requeue failed mail; force recovers uncertain/sending
   mail:fetch [limit]         Read IMAP without setting Seen or changing the mailbox
+  mail:serve [--smtp-port=1025] [--web-port=8025]  Run the local email capture inbox
   test                       Run the native tests
   help                       Show this help
 
@@ -97,6 +98,9 @@ TEXT;
                 throw new RuntimeException('Custom commands must return an integer exit code from 0 through 255.');
             }
             return $result;
+        }
+        if ($command === 'mail:serve') {
+            (new \Osoni\Mail\MailCaptureConsole($this->app))->run($arguments);
         }
         $force = in_array('--force', $arguments, true);
         $arguments = array_values(array_filter($arguments, static fn (string $arg): bool => $arg !== '--force'));
