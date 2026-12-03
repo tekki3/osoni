@@ -352,8 +352,17 @@ PHP) ?>
 <?= code(<<<'JSON'
 {
     "to": ["ada@example.test"],
+    "cc": ["team@example.test"],
+    "reply_to": "support@example.test",
     "subject": "Welcome",
-    "text": "Hello, Ada!"
+    "text": "Hello, Ada!",
+    "attachments": [
+        {
+            "filename": "welcome.txt",
+            "content": "Welcome!",
+            "mime_type": "text/plain"
+        }
+    ]
 }
 JSON, 'json') ?>
 <p>For a reviewed production migration, the explicit form is <code>php osoni migrate --force</code>. For an investigated uncertain email, <code>php osoni mail:retry 12 --force</code> can requeue it, but may duplicate delivery. Never combine either with an unreviewed deployment script.</p>

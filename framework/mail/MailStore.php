@@ -15,11 +15,22 @@ final class MailStore
 
     public function queue(Message $message): int
     {
+        $attachments = [];
+        foreach ($message->attachments as $attachment) {
+            $attachment['content'] = base64_encode($attachment['content']);
+            $attachments[] = $attachment;
+        }
         return (int) $this->db->insert('emails', [
             'direction' => 'outgoing', 'status' => 'queued', 'from_address' => $message->from,
             'to_addresses' => json_encode($message->to, JSON_THROW_ON_ERROR),
             'subject' => $message->subject, 'text_body' => $message->text, 'html_body' => $message->html,
-            'message_id' => $message->messageId, 'headers_json' => '{}', 'raw_message' => '',
+            'message_id' => $message->messageId,
+            'headers_json' => json_encode([
+                'cc' => $message->cc,
+                'reply_to' => $message->replyTo,
+                'attachments' => $attachments,
+            ], JSON_THROW_ON_ERROR),
+            'raw_message' => '',
             'created_at' => self::now(), 'updated_at' => self::now(),
         ]);
     }
@@ -93,9 +104,34 @@ final class MailStore
         if ($row['direction'] !== 'outgoing' || $row['status'] !== 'queued') {
             throw new RuntimeException('Only outgoing emails with queued status can be sent.');
         }
+        $metadata = json_decode($row['headers_json'], true, 32, JSON_THROW_ON_ERROR);
+        if (!is_array($metadata)) {
+            throw new RuntimeException('Stored email metadata is invalid.');
+        }
+        $attachments = [];
+        $storedAttachments = $metadata['attachments'] ?? [];
+        if (!is_array($storedAttachments)) {
+            throw new RuntimeException('Stored email attachments are invalid.');
+        }
+        foreach ($storedAttachments as $attachment) {
+            if (!is_array($attachment) || !isset($attachment['filename'], $attachment['content'], $attachment['mime_type'])
+                || !is_string($attachment['content'])) {
+                throw new RuntimeException('Stored email attachment is invalid.');
+            }
+            $content = base64_decode($attachment['content'], true);
+            if ($content === false) {
+                throw new RuntimeException('Stored email attachment is invalid.');
+            }
+            $attachments[] = [
+                'filename' => $attachment['filename'],
+                'content' => $content,
+                'mime_type' => $attachment['mime_type'],
+            ];
+        }
         $message = new Message(
             $row['from_address'], json_decode($row['to_addresses'], true, 32, JSON_THROW_ON_ERROR),
             $row['subject'], $row['text_body'], $row['html_body'], $row['message_id'],
+            cc: $metadata['cc'] ?? [], replyTo: $metadata['reply_to'] ?? null, attachments: $attachments,
         );
         $changed = $this->db->execute(
             "UPDATE emails SET status = 'sending', attempts = attempts + 1, last_error = NULL, updated_at = ?

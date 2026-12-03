@@ -17,8 +17,8 @@ final class MailConsole
         switch ($command) {
             case 'mail:queue':
                 if ($argument === null || !is_file($argument) || !is_readable($argument)
-                    || filesize($argument) > 6 * 1024 * 1024) {
-                    throw new InvalidArgumentException('Provide a readable JSON message file no larger than 6 MiB.');
+                    || filesize($argument) > 20 * 1024 * 1024) {
+                    throw new InvalidArgumentException('Provide a readable JSON message file no larger than 20 MiB.');
                 }
                 $json = file_get_contents($argument);
                 if ($json === false) {

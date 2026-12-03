@@ -6092,9 +6092,18 @@ Through `$app` in routes, or `$this->app` in controllers:
 ```php
 $message = $app->mail->compose([
     'to' => ['recipient@example.com'],
+    'cc' => ['copy@example.com'],
+    'reply_to' => 'replies@example.com',
     'subject' => 'Welcome',
     'text' => 'Welcome to our application.',
     'html' => '<p>Welcome to our application.</p>',
+    'attachments' => [
+        [
+            'filename' => 'welcome.txt',
+            'content' => "Welcome!\n",
+            'mime_type' => 'text/plain',
+        ],
+    ],
 ]);
 
 $id = $app->mail->send($message);   // Send immediately through SMTP.
@@ -6103,13 +6112,22 @@ $id = $app->mail->queue($message);  // Store only; send later through the CLI.
 ```
 
 `from` is optional in `compose()` and defaults to `MAIL_FROM`.
+`cc` accepts a recipient list and `reply_to` accepts one address.
+CC recipients are included in both the visible `Cc` header and the SMTP
+envelope; Reply-To affects replies only.
 You can also directly use `new \Osoni\Mail\Message(...)`.
 Use bare ASCII email addresses without display names; up to 100 recipients.
 Subjects and bodies are UTF-8. You can provide text, HTML, or both;
 providing both creates a `multipart/alternative` message. Subjects
 must not contain control characters and are limited to 500 bytes; bodies
 are limited to 5 MiB total. Headers are encoded and MIME bodies are base64-encoded.
-Cc, Bcc, attachments, and supplied headers are not included.
+Attachments may contain inline `content` or a trusted local `path`. A
+`filename` is required for inline content; for a path it defaults to the
+basename. `mime_type` is optional and defaults to native file detection for
+paths or `application/octet-stream` for inline content. Filenames are
+attachment labels, not paths. At most 20 attachments totaling 10 MiB are
+allowed. Never build an attachment `path` from untrusted request input.
+Bcc and supplied custom headers are not supported.
 
 `MAIL_LOG=true` is the default:
 
@@ -6134,9 +6152,18 @@ Create a JSON file yourself, for example `message.json`:
 ```json
 {
   "to": ["recipient@example.com"],
+  "cc": ["copy@example.com"],
+  "reply_to": "replies@example.com",
   "subject": "Welcome",
   "text": "Welcome to our application.",
-  "html": "<p>Welcome to our application.</p>"
+  "html": "<p>Welcome to our application.</p>",
+  "attachments": [
+    {
+      "filename": "welcome.txt",
+      "content": "Welcome!\n",
+      "mime_type": "text/plain"
+    }
+  ]
 }
 ```
 
@@ -6149,7 +6176,7 @@ php osoni mail:work 50
 ```
 
 `mail:queue` displays the new ID; replace `1` with that ID. The JSON file
-may be up to 6 MiB; the body content limit remains 5 MiB.
+may be up to 20 MiB; body and attachment limits apply after decoding the JSON.
 Store such files outside `public/` and do not commit confidential messages.
 `mail:work` processes one batch, oldest first, and stops at the first error
 with exit code 1. It is not a background daemon. You can run this command

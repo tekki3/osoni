@@ -53,7 +53,13 @@ final class Smtp
                 }
             }
             $this->command($socket, 'MAIL FROM:<' . $message->from . '>', [250]);
-            foreach ($message->to as $recipient) {
+            $recipients = [];
+            foreach (array_merge($message->to, $message->cc) as $recipient) {
+                $key = strtolower($recipient);
+                if (isset($recipients[$key])) {
+                    continue;
+                }
+                $recipients[$key] = true;
                 $this->command($socket, 'RCPT TO:<' . $recipient . '>', [250, 251]);
             }
             $this->command($socket, 'DATA', [354]);

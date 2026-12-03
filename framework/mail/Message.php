@@ -9,7 +9,11 @@ final class Message
 {
     public readonly string $messageId;
 
-    /** @param list<string> $to */
+    /**
+     * @param list<string> $to
+     * @param list<string> $cc
+     * @param list<array{filename: string, content: string, mime_type: string}> $attachments
+     */
     public function __construct(
         public readonly string $from,
         public readonly array $to,
@@ -17,6 +21,9 @@ final class Message
         public readonly string $text = '',
         public readonly string $html = '',
         ?string $messageId = null,
+        public readonly array $cc = [],
+        public readonly ?string $replyTo = null,
+        public readonly array $attachments = [],
     ) {
         self::address($from);
         if ($to === [] || count($to) > 100 || !array_is_list($to)) {
@@ -25,6 +32,15 @@ final class Message
         foreach ($to as $recipient) {
             self::address($recipient);
         }
+        if (count($to) + count($cc) > 100 || !array_is_list($cc)) {
+            throw new InvalidArgumentException('Use no more than 100 To and CC recipients combined.');
+        }
+        foreach ($cc as $recipient) {
+            self::address($recipient);
+        }
+        if ($replyTo !== null) {
+            self::address($replyTo);
+        }
         if (strlen($subject) > 500 || preg_match('/[\x00-\x1f\x7f]/', $subject)
             || preg_match('//u', $subject) !== 1) {
             throw new InvalidArgumentException('Invalid subject (up to 500 UTF-8 bytes, no control characters).');
@@ -32,6 +48,34 @@ final class Message
         if (($text === '' && $html === '') || strlen($text) + strlen($html) > 5 * 1024 * 1024
             || preg_match('//u', $text . $html) !== 1 || str_contains($text . $html, "\0")) {
             throw new InvalidArgumentException('Use UTF-8 text or HTML, up to 5 MiB combined, without NUL bytes.');
+        }
+        if (count($attachments) > 20 || !array_is_list($attachments)) {
+            throw new InvalidArgumentException('Use at most 20 attachments.');
+        }
+        $attachmentBytes = 0;
+        foreach ($attachments as $attachment) {
+            if (!is_array($attachment)
+                || array_diff(array_keys($attachment), ['filename', 'content', 'mime_type']) !== []
+                || count($attachment) !== 3
+                || !is_string($attachment['filename'])
+                || !is_string($attachment['content'])
+                || !is_string($attachment['mime_type'])) {
+                throw new InvalidArgumentException('Each attachment must contain filename, content, and mime_type strings.');
+            }
+            $filename = $attachment['filename'];
+            if ($filename === '' || strlen($filename) > 255
+                || preg_match('/[\x00-\x1f\x7f]/', $filename)
+                || preg_match('//u', $filename) !== 1
+                || str_contains($filename, '/') || str_contains($filename, '\\')) {
+                throw new InvalidArgumentException('Attachment filenames must be 1 to 255 UTF-8 bytes without controls or paths.');
+            }
+            if (!preg_match('~^[A-Za-z0-9!#$&^_.+\-]+/[A-Za-z0-9!#$&^_.+\-]+$~D', $attachment['mime_type'])) {
+                throw new InvalidArgumentException('Invalid attachment MIME type.');
+            }
+            $attachmentBytes += strlen($attachment['content']);
+            if ($attachmentBytes > 10 * 1024 * 1024) {
+                throw new InvalidArgumentException('Attachments are limited to 10 MiB combined.');
+            }
         }
         $messageId ??= '<' . bin2hex(random_bytes(16)) . '@' . substr(strrchr($from, '@'), 1) . '>';
         if (!preg_match('/^<[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+>$/D', $messageId) || strlen($messageId) > 250) {
@@ -58,18 +102,55 @@ final class Message
             'Subject: ' . self::encodedSubject($this->subject),
             'MIME-Version: 1.0',
         ];
+        if ($this->cc !== []) {
+            $headers[] = 'Cc: ' . implode(",\r\n ", $this->cc);
+        }
+        if ($this->replyTo !== null) {
+            $headers[] = 'Reply-To: ' . $this->replyTo;
+        }
+        $content = $this->content();
+        $headers[] = 'Content-Type: ' . $content[0];
+        if ($content[2] !== null) {
+            $headers[] = 'Content-Transfer-Encoding: ' . $content[2];
+        }
+        $body = $content[1];
+        return implode("\r\n", $headers) . "\r\n\r\n" . $body;
+    }
+
+    /** @return array{string, string, ?string} */
+    private function content(): array
+    {
+        [$type, $body, $encoding] = $this->bodyPart();
+        if ($this->attachments === []) {
+            return [$type, $body, $encoding];
+        }
+        $boundary = 'osoni_' . bin2hex(random_bytes(16));
+        $mixed = "--$boundary\r\nContent-Type: $type\r\n";
+        if ($encoding !== null) {
+            $mixed .= "Content-Transfer-Encoding: $encoding\r\n";
+        }
+        $mixed .= "\r\n$body";
+        foreach ($this->attachments as $attachment) {
+            $mixed .= "\r\n--$boundary\r\n" . self::attachmentPart($attachment);
+        }
+        return ['multipart/mixed; boundary="' . $boundary . '"', $mixed . "\r\n--$boundary--\r\n", null];
+    }
+
+    /** @return array{string, string, ?string} */
+    private function bodyPart(): array
+    {
         if ($this->text !== '' && $this->html !== '') {
             $boundary = 'osoni_' . bin2hex(random_bytes(16));
-            $headers[] = 'Content-Type: multipart/alternative; boundary="' . $boundary . '"';
             $body = "--$boundary\r\n" . self::part('plain', $this->text)
                 . "\r\n--$boundary\r\n" . self::part('html', $this->html) . "\r\n--$boundary--\r\n";
-        } else {
-            $type = $this->html !== '' ? 'html' : 'plain';
-            $headers[] = "Content-Type: text/$type; charset=UTF-8";
-            $headers[] = 'Content-Transfer-Encoding: base64';
-            $body = chunk_split(base64_encode($this->html !== '' ? $this->html : $this->text), 76, "\r\n");
+            return ['multipart/alternative; boundary="' . $boundary . '"', $body, null];
         }
-        return implode("\r\n", $headers) . "\r\n\r\n" . $body;
+        $type = $this->html !== '' ? 'html' : 'plain';
+        return [
+            "text/$type; charset=UTF-8",
+            chunk_split(base64_encode($this->html !== '' ? $this->html : $this->text), 76, "\r\n"),
+            'base64',
+        ];
     }
 
     private static function encodedSubject(string $subject): string
@@ -97,5 +178,20 @@ final class Message
     {
         return "Content-Type: text/$type; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
             . chunk_split(base64_encode($body), 76, "\r\n");
+    }
+
+    /** @param array{filename: string, content: string, mime_type: string} $attachment */
+    private static function attachmentPart(array $attachment): string
+    {
+        $fallback = preg_replace('/[^A-Za-z0-9._ -]/', '_', $attachment['filename']);
+        $fallback = trim($fallback);
+        if ($fallback === '') {
+            $fallback = 'attachment';
+        }
+        return 'Content-Type: ' . $attachment['mime_type'] . "\r\n"
+            . 'Content-Transfer-Encoding: base64' . "\r\n"
+            . 'Content-Disposition: attachment; filename="' . $fallback
+            . '"; filename*=UTF-8\'\'' . rawurlencode($attachment['filename']) . "\r\n\r\n"
+            . chunk_split(base64_encode($attachment['content']), 76, "\r\n");
     }
 }

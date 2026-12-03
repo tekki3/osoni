@@ -158,6 +158,80 @@ test('MIME round trip preserves Unicode, long subjects, and text/HTML', static f
     same($message->messageId, $parsed['message_id']);
 });
 
+test('Message builds CC, Reply-To, and multipart attachments', static function (): void {
+    $message = new Message(
+        'sender@example.test',
+        ['a@example.test'],
+        'Attachment',
+        'Body',
+        '',
+        cc: ['cc@example.test'],
+        replyTo: 'reply@example.test',
+        attachments: [[
+            'filename' => 'résumé.txt',
+            'content' => "private\x00content",
+            'mime_type' => 'text/plain',
+        ]],
+    );
+    $wire = $message->wire();
+    check(str_contains($wire, 'Cc: cc@example.test'));
+    check(str_contains($wire, 'Reply-To: reply@example.test'));
+    check(str_contains($wire, 'Content-Type: multipart/mixed;'));
+    check(str_contains($wire, "filename*=UTF-8''r%C3%A9sum%C3%A9.txt"));
+    check(str_contains($wire, base64_encode("private\x00content")));
+    $parsed = Mime::parse($wire);
+    same('Body', $parsed['text']);
+    same('', $parsed['html']);
+});
+
+test('Mailer composes inline and file attachments and rejects invalid attachment input', static function (): void {
+    global $temp;
+    $mailer = new Mailer(new Database($temp, ['driver' => 'sqlite', 'database' => ':memory:']), [
+        'from' => 'sender@example.test',
+    ]);
+    $path = $temp . '/mail-attachment.txt';
+    file_put_contents($path, 'from file');
+    try {
+        $message = $mailer->compose([
+            'to' => ['a@example.test'],
+            'cc' => ['cc@example.test'],
+            'reply_to' => 'reply@example.test',
+            'text' => 'Body',
+            'attachments' => [
+                ['filename' => 'inline.bin', 'content' => 'inline', 'mime_type' => 'application/octet-stream'],
+                ['path' => $path, 'filename' => 'renamed.txt', 'mime_type' => 'text/plain'],
+            ],
+        ]);
+        same('from file', $message->attachments[1]['content']);
+        same(['cc@example.test'], $message->cc);
+        same('reply@example.test', $message->replyTo);
+        raises(static fn () => $mailer->compose([
+            'to' => ['a@example.test'], 'text' => 'x', 'cc' => 'cc@example.test',
+        ]), InvalidArgumentException::class);
+        raises(static fn () => $mailer->compose([
+            'to' => ['a@example.test'], 'text' => 'x',
+            'attachments' => [['filename' => '../unsafe.txt', 'content' => 'x']],
+        ]), InvalidArgumentException::class);
+    } finally {
+        @unlink($path);
+    }
+});
+
+test('Queued messages preserve CC, Reply-To, and attachment content', static function (): void {
+    $app = mailApp();
+    $id = $app->mail->queue($app->mail->compose([
+        'to' => ['a@example.test'],
+        'cc' => ['cc@example.test'],
+        'reply_to' => 'reply@example.test',
+        'text' => 'Body',
+        'attachments' => [['filename' => 'binary.dat', 'content' => "\0\1\2", 'mime_type' => 'application/octet-stream']],
+    ]));
+    $message = $app->mail->store->claim($id);
+    same(['cc@example.test'], $message->cc);
+    same('reply@example.test', $message->replyTo);
+    same("\0\1\2", $message->attachments[0]['content']);
+});
+
 test('MIME decodes quoted-printable and ignores attachments', static function (): void {
     $raw = "From: Sender <sender@example.test>\r\nSubject: =?ISO-8859-1?Q?Caf=E9?=\r\n"
         . "Content-Type: multipart/mixed; boundary=x\r\n\r\n"
@@ -184,13 +258,24 @@ test('MailSocket rejects unsafe authentication and invalid configuration', stati
 });
 
 test('SMTP sends all recipients and MIME through a real local socket', static function (): void {
-    $message = new Message('sender@example.test', ['a@example.test', 'b@example.test'], 'Subject', 'Hello');
+    $message = new Message(
+        'sender@example.test', ['a@example.test', 'b@example.test'], 'Subject', 'Hello',
+        cc: ['c@example.test', 'a@example.test'],
+        attachments: [['filename' => 'note.txt', 'content' => 'attachment', 'mime_type' => 'text/plain']],
+    );
     $transcript = mailFixture(['protocol' => 'smtp'], static function (array $settings) use ($message): void {
         (new Smtp($settings))->send($message);
     });
     check(in_array('RCPT TO:<a@example.test>', $transcript['commands'], true));
     check(in_array('RCPT TO:<b@example.test>', $transcript['commands'], true));
+    check(in_array('RCPT TO:<c@example.test>', $transcript['commands'], true));
+    same(1, count(array_filter(
+        $transcript['commands'],
+        static fn (string $command): bool => $command === 'RCPT TO:<a@example.test>',
+    )));
     same('Hello', Mime::parse($transcript['data'])['text']);
+    check(str_contains($transcript['data'], 'filename="note.txt"'));
+    check(str_contains($transcript['data'], base64_encode('attachment')));
 });
 
 test('SMTP supports verified implicit TLS and AUTH PLAIN', static function (): void {
