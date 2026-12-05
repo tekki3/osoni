@@ -33,6 +33,8 @@ try {
     $login();
     $user = $app->auth->user();
     assertOidc($user !== null && $user['email_verified_at'] !== null && $user['email'] === 'sso@example.test');
+    $hash = $app->db->execute('SELECT password_hash FROM users WHERE id = ?', [$user['id']])->fetchColumn();
+    assertOidc(password_get_info($hash)['algoName'] === 'argon2id');
     assertOidc(session_id() !== $before && $app->session->token() !== $csrf);
     assertOidc((int) $app->db->execute('SELECT COUNT(*) FROM auth_identities')->fetchColumn() === 1);
     $app->auth->logout();

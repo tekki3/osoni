@@ -18,7 +18,8 @@ final class AuthException extends RuntimeException
 
 final class Auth
 {
-    private const DUMMY_HASH = '$2y$12$YMP.MQkPJkcdb88aANF7PO19Iy.qHE776ziQIClMRwmRTwUJq/Hn6';
+    private const PASSWORD_OPTIONS = ['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1];
+    private const DUMMY_HASH = '$argon2id$v=19$m=19456,t=2,p=1$QVNKU29GRGxhdGNJeE5STA$UfMT/282YMO6ZvZHxbmn4YfNK8jKtbRJt75mToB4ChY';
 
     /** @var (\Closure('reset'|'verify', string, int): array{subject: string, text: string, html: string})|null */
     private readonly ?\Closure $emailComposer;
@@ -91,7 +92,7 @@ final class Auth
     {
         $this->limit('register-ip', $ip, 5, 3600);
         $data = $this->credentials($data, true);
-        $hash = password_hash($data['password'], PASSWORD_BCRYPT, ['cost' => 12]);
+        $hash = self::hashPassword($data['password']);
         $this->db->transaction(function () use ($data, $hash, $onCreated): void {
             // The unique email index also handles concurrent registrations.
             try {
@@ -133,14 +134,15 @@ final class Auth
         $this->limit('login-ip', $ip, 40, 900);
         $data = $this->credentials($data);
         $this->limit('login-email', $data['email'], 10, 900);
+        $algorithm = self::passwordAlgorithm();
         $user = $this->db->execute('SELECT * FROM users WHERE email = ?', [$data['email']])->fetch();
         $valid = password_verify($data['password'], $user === false ? self::DUMMY_HASH : $user['password_hash']);
         if (!$valid || $user === false) {
             throw new AuthException(['email' => ['The email address or password is incorrect.']]);
         }
-        if (password_needs_rehash($user['password_hash'], PASSWORD_BCRYPT, ['cost' => 12])) {
+        if (password_needs_rehash($user['password_hash'], $algorithm, self::PASSWORD_OPTIONS)) {
             $this->db->execute('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?', [
-                password_hash($data['password'], PASSWORD_BCRYPT, ['cost' => 12]), $user['id'], $user['password_hash'],
+                self::hashPassword($data['password']), $user['id'], $user['password_hash'],
             ]);
         }
         $this->finishLogin((int) $user['id'], (int) $user['session_version']);
@@ -174,7 +176,7 @@ final class Auth
                 $user = $this->db->transaction(function () use ($identity, $hash): array {
                     $id = $this->db->insert('users', [
                         'name' => $identity['name'] ?? 'SSO user', 'email' => $identity['email'],
-                        'password_hash' => password_hash(bin2hex(random_bytes(32)), PASSWORD_BCRYPT, ['cost' => 12]),
+                        'password_hash' => self::hashPassword(bin2hex(random_bytes(32))),
                         'email_verified_at' => time(), 'created_at' => time(),
                     ]);
                     $this->db->insert('auth_identities', [
@@ -466,7 +468,7 @@ final class Auth
             $id = $this->consumeToken($token, 'verify');
             // Email ownership must also establish credentials, not activate a registrant's password.
             self::password($data);
-            $hash = password_hash($data['password'], PASSWORD_BCRYPT, ['cost' => 12]);
+            $hash = self::hashPassword($data['password']);
             if ($this->db->execute(
                 'UPDATE users SET email_verified_at = ?, password_hash = ?, session_version = session_version + 1
                  WHERE id = ? AND email_verified_at IS NULL',
@@ -485,7 +487,7 @@ final class Auth
     {
         $this->limit('reset-ip', $ip, 20, 3600);
         self::password($data);
-        $hash = password_hash($data['password'], PASSWORD_BCRYPT, ['cost' => 12]);
+        $hash = self::hashPassword($data['password']);
         $this->db->transaction(function () use ($data, $hash): void {
             $id = $this->consumeToken($data['token'] ?? null, 'reset');
             $this->db->execute('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?', [$hash, $id]);
@@ -567,6 +569,19 @@ final class Auth
             throw new AuthException(['password' => ['Enter a valid password (up to 72 bytes).']]);
         }
         return ['name' => $register ? trim($data['name']) : '', 'email' => $email, 'password' => $data['password']];
+    }
+
+    private static function passwordAlgorithm(): string
+    {
+        if (!defined('PASSWORD_ARGON2ID') || !in_array('argon2id', password_algos(), true)) {
+            throw new RuntimeException('PHP must support Argon2id password hashing.');
+        }
+        return PASSWORD_ARGON2ID;
+    }
+
+    private static function hashPassword(#[\SensitiveParameter] string $password): string
+    {
+        return password_hash($password, self::passwordAlgorithm(), self::PASSWORD_OPTIONS);
     }
 
     private static function email(mixed $email): string

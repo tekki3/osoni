@@ -208,6 +208,37 @@ test('Composer exceptions and invalid output roll back registration and token re
 $authDb = new Database($root, ['driver' => 'sqlite', 'database' => $temp . '/http.sqlite']);
 (new Migrator($authDb, $root))->migrate();
 
+test('Login upgrades bcrypt and outdated Argon2id hashes only after successful verification', static function () use ($base, $authDb): void {
+    $data = authData('legacy-hash@example.test');
+    $hashes = [
+        password_hash($data['password'], PASSWORD_BCRYPT, ['cost' => 12]),
+        password_hash($data['password'], PASSWORD_ARGON2ID, ['memory_cost' => 8192, 'time_cost' => 1, 'threads' => 1]),
+    ];
+    $id = $authDb->insert('users', [
+        'name' => $data['name'], 'email' => $data['email'], 'password_hash' => $hashes[0], 'created_at' => time(),
+    ]);
+    try {
+        $client = new AuthBrowser($base);
+        foreach ($hashes as $oldHash) {
+            $authDb->execute('UPDATE users SET password_hash = ? WHERE id = ?', [$oldHash, $id]);
+            $bad = $data;
+            $bad['password'] = 'Wrong password';
+            same(422, $client->request('/login', 'POST', $bad)['status']);
+            same($oldHash, $authDb->execute('SELECT password_hash FROM users WHERE id = ?', [$id])->fetchColumn());
+            same(303, $client->request('/login', 'POST', $data)['status']);
+            $hash = $authDb->execute('SELECT password_hash FROM users WHERE id = ?', [$id])->fetchColumn();
+            same('argon2id', password_get_info($hash)['algoName']);
+            same(['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1], password_get_info($hash)['options']);
+            check(password_verify($data['password'], $hash));
+            same(303, $client->request('/login', 'POST', $data)['status']);
+            same($hash, $authDb->execute('SELECT password_hash FROM users WHERE id = ?', [$id])->fetchColumn());
+        }
+    } finally {
+        $authDb->execute('DELETE FROM users WHERE id = ?', [$id]);
+        $authDb->execute('DELETE FROM auth_limits');
+    }
+});
+
 test('Registration validates input and does not store invalid accounts', static function () use ($base, $authDb): void {
     $client = new AuthBrowser($base);
     $invalid = authData();
@@ -243,7 +274,7 @@ test('Read methods without a token cannot reach state-changing routes', static f
     same(200, http($base, '/login', 'GET')['status']);
 });
 
-test('Registration stores bcrypt and hashed tokens with an atomically queued verification email', static function () use ($base, $authDb, &$verifyToken): void {
+test('Registration stores Argon2id and hashed tokens with an atomically queued verification email', static function () use ($base, $authDb, &$verifyToken): void {
     $client = new AuthBrowser($base);
     $data = authData();
     $data['email'] = ' ADA@EXAMPLE.TEST ';
@@ -254,6 +285,8 @@ test('Registration stores bcrypt and hashed tokens with an atomically queued ver
     $user = $authDb->execute('SELECT * FROM users WHERE email = ?', ['ada@example.test'])->fetch();
     check(is_array($user));
     check(password_verify($data['password'], $user['password_hash']));
+    same('argon2id', password_get_info($user['password_hash'])['algoName']);
+    same(['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1], password_get_info($user['password_hash'])['options']);
     same(null, $user['email_verified_at']);
     $verifyToken = authToken($authDb, 'ada@example.test', 'verify');
     $body = $authDb->execute('SELECT text_body FROM emails')->fetchColumn();
@@ -312,6 +345,7 @@ test('Verification does not consume on GET or HEAD, rejects invalid tokens, and 
     same(422, $client->request('/verify-email', 'POST', ['token' => $verifyToken])['status']);
     same(null, $authDb->execute('SELECT email_verified_at FROM users')->fetchColumn());
     same(200, $client->request('/verify-email', 'POST', authData() + ['token' => $verifyToken])['status']);
+    same('argon2id', password_get_info($authDb->execute('SELECT password_hash FROM users WHERE email = ?', ['ada@example.test'])->fetchColumn())['algoName']);
     same(200, $client->request('/login')['status']);
     same(400, $client->request('/verify-email', 'POST', ['token' => $verifyToken])['status']);
     same(303, $authClient->request('/account')['status']);
@@ -372,6 +406,9 @@ test('Reset changes the password once and invalidates all existing sessions', st
     $data = authData() + ['token' => $resetToken];
     $data['password'] = $data['password_confirmation'] = 'A completely new password!';
     same(200, $client->request('/reset-password', 'POST', $data)['status']);
+    $resetHash = $authDb->execute('SELECT password_hash FROM users WHERE email = ?', ['ada@example.test'])->fetchColumn();
+    same('argon2id', password_get_info($resetHash)['algoName']);
+    check(password_verify($data['password'], $resetHash));
     same(200, $client->request('/reset-password?token=' . $resetToken)['status']);
     same(400, $client->request('/reset-password', 'POST', $data)['status']);
     same(303, $authClient->request('/account')['status']);

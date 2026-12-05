@@ -360,7 +360,8 @@ of trying to configure every feature listed below.
 
 Requirements: PHP 8.3+, PDO, `pdo_sqlite` for SQLite, `pdo_mysql` for MySQL,
 `pdo_pgsql` with libpq for PostgreSQL, or `pdo_sqlsrv` plus Microsoft's ODBC Driver for SQL Server,
-and the standard session, json, and filter extensions. The tests also use
+and the standard session, json, and filter extensions. Authentication also
+requires PHP's Argon2id password hashing support. The tests also use
 native process and socket functions. The CLI uses `proc_open` for the
 development server and tests; this function must be available for those tasks.
 Encryption requires the native `openssl` extension with AES-256-GCM support.
@@ -4624,10 +4625,17 @@ if pre-registration abuse may have occurred, investigate affected accounts,
 revoke their sessions/tokens, and have their email owners establish new
 passwords through a trusted recovery process.
 
-Passwords require at least 12 characters and no more than 72 **bytes** (the native
-bcrypt limit), plus a matching confirmation. They are not repopulated in
-forms, emailed, or stored other than using `password_hash()`/bcrypt,
-cost 12. Login uses `password_verify()` and rehashing when needed.
+Passwords require at least 12 characters and no more than 72 **bytes**, plus a
+matching confirmation. The existing byte limit is retained for compatibility
+with bcrypt accounts. Passwords are not repopulated in forms or emailed.
+New passwords use `password_hash()` with Argon2id (19 MiB memory, two
+iterations, one thread) and a unique generated salt. PHP must support Argon2id
+in both the web and CLI runtimes; hashing fails rather than falling back to
+another algorithm if support is unavailable. Each concurrent hash operation
+requires at least 19 MiB, so size server capacity accordingly. Login uses
+`password_verify()` and upgrades existing bcrypt hashes and outdated Argon2id
+parameters after a successful password check; accounts that do not log in
+retain their existing hashes until their password is changed.
 Email addresses are ASCII and are trimmed and lowercased;
 name and other fields are not automatically copied to database fields.
 
