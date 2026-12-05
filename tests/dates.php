@@ -11,6 +11,7 @@ test('Date utility provides static current-time operations without changing glob
     check($now->getTimestamp() >= $before && $now->getTimestamp() <= time());
     same('UTC', $now->getTimezone()->getName());
     same('Europe/Amsterdam', Date::now('Europe/Amsterdam')->getTimezone()->getName());
+    same('US/Eastern', Date::now('US/Eastern')->getTimezone()->getName());
     same('00:00:00.000000', Date::startOfDay()->format('H:i:s.u'));
     check(preg_match('/^\d{4}-\d{2}-\d{2}$/D', Date::format('Y-m-d')) === 1);
     same('just now', Date::diffForHumans());

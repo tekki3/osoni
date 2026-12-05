@@ -98,7 +98,8 @@ final class Date
 
     private static function zone(string $timezone): DateTimeZone
     {
-        if ($timezone !== 'UTC' && !in_array($timezone, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
+        if ($timezone !== 'UTC' && (!str_contains($timezone, '/')
+            || !in_array($timezone, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true))) {
             throw new InvalidArgumentException('Use UTC or an IANA timezone identifier.');
         }
         return new DateTimeZone($timezone);

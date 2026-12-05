@@ -28,7 +28,14 @@ final class FixtureDisconnected extends RuntimeException
 function fixtureLine(): ?string
 {
     global $client, $transcript;
-    $line = fgets($client, 1048576);
+    set_error_handler(static function (): never {
+        throw new FixtureDisconnected('Client closed the test connection.');
+    });
+    try {
+        $line = fgets($client, 1048576);
+    } finally {
+        restore_error_handler();
+    }
     if ($line === false) {
         return null;
     }

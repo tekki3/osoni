@@ -2838,9 +2838,9 @@ $configured = Date::now($app->config['timezone'] ?? 'UTC');
 ```
 
 No helper changes PHP's global timezone or reads environment configuration
-implicitly. Timezone names must be UTC or recognized IANA identifiers, not
-ambiguous abbreviations/numeric offsets. Explicit offset strings are supported
-as date input.
+implicitly. Timezone names must be UTC or recognized slash-separated IANA
+identifiers, not ambiguous abbreviations/numeric offsets. Explicit offset
+strings are supported as date input.
 
 Timezone-less input that lands in a DST gap is rejected. Repeated local times
 follow PHP's native timezone interpretation; supply an explicit offset when
@@ -6785,7 +6785,9 @@ prevents fresh high-priority jobs from permanently starving older low-priority
 jobs. Workers only claim their selected queues.
 
 Workers use monitored child PHP processes, so the parent can maintain heartbeats.
-The native `proc_open()` function must be enabled. Timeouts request cooperative
+The native `proc_open()`, `proc_get_status()`, `proc_close()`,
+`stream_set_blocking()`, and `stream_select()` functions must be enabled.
+Timeouts request cooperative
 cancellation and quarantine uncertain work; they do not forcibly terminate
 arbitrary PHP or undo side effects. An uncooperative child can keep its parent
 occupied until it exits. Use additional workers for other work and a supervisor

@@ -206,7 +206,7 @@ final class SchedulerConsole
 
     private function processSupport(): void
     {
-        foreach (['proc_open', 'proc_get_status', 'proc_close', 'stream_set_blocking'] as $function) {
+        foreach (['proc_open', 'proc_get_status', 'proc_close', 'stream_set_blocking', 'stream_select'] as $function) {
             if (!is_callable($function)) {
                 throw new RuntimeException('Background workers require enabled native PHP process and stream functions.');
             }

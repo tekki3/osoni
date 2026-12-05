@@ -338,8 +338,12 @@ final class Response
             }
             if (!$head && $this->status >= 200 && !in_array($this->status, [204, 304], true)) {
                 if ($stream !== null) {
-                    if (fpassthru($stream) === false) {
-                        throw new RuntimeException('Cannot stream the response file.');
+                    while (!feof($stream)) {
+                        $chunk = fread($stream, 65536);
+                        if ($chunk === false || ($chunk === '' && !feof($stream))) {
+                            throw new RuntimeException('Cannot stream the response file.');
+                        }
+                        echo $chunk;
                     }
                 } else {
                     echo $this->body;

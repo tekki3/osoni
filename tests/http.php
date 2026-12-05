@@ -167,7 +167,7 @@ test('Application maps pre-output file delivery failures to a logged error respo
     same('error', $entry['level']);
     same('Unhandled application exception.', $entry['message']);
     same(RuntimeException::class, $entry['context']['exception']['class']);
-    check(str_ends_with($entry['context']['exception']['file'], '/framework/Http.php'));
+    check(str_ends_with(str_replace('\\', '/', $entry['context']['exception']['file']), '/framework/Http.php'));
 });
 
 function requestResponseHttp(string $base): void

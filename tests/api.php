@@ -316,6 +316,24 @@ test('CLI creates a working API controller, explicit routes, and OpenAPI togethe
     check(str_contains($routeOutput, '/api/widgets/{id}'));
 });
 
+test('API generation refuses a registry changed during route preview', static function () use ($temp, $config): void {
+    $fixture = $temp . '/api registry race';
+    mkdir($fixture . '/routes', 0700, true);
+    file_put_contents($fixture . '/routes/web.php', '<?php');
+    $registry = $fixture . '/routes/api.php';
+    file_put_contents($registry, '<?php file_put_contents(__FILE__, "\n// concurrent change\n", FILE_APPEND);');
+    $application = new Application($fixture, $config);
+    try {
+        console($application, ['make:api', 'RaceExample']);
+        throw new LogicException('A changed registry was accepted.');
+    } catch (RuntimeException $error) {
+        check(str_contains($error->getMessage(), 'registry changed'));
+    }
+    check(str_contains(file_get_contents($registry), '// concurrent change'));
+    check(!file_exists($fixture . '/app/controllers/api/RaceExampleApiController.php'));
+    check(!file_exists($fixture . '/routes/api/race-example.php'));
+});
+
 test('CLI manages API tokens without showing hashes or existing tokens', static function (): void {
     $application = apiApplication();
     $result = console($application, ['api:token', '1', 'deploy', '2']);

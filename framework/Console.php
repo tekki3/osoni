@@ -780,9 +780,6 @@ PHP;
         $original = null;
         $changed = false;
         try {
-            if (!flock($handle, LOCK_EX)) {
-                throw new RuntimeException('Cannot lock the API registry.');
-            }
             $original = stream_get_contents($handle);
             if ($original === false) {
                 throw new RuntimeException('Cannot read the API registry.');
@@ -809,6 +806,19 @@ PHP;
                         throw new RuntimeException('A generated OpenAPI operationId already exists.');
                     }
                 }
+            }
+            if (!flock($handle, LOCK_EX)) {
+                throw new RuntimeException('Cannot lock the API registry.');
+            }
+            if (!rewind($handle)) {
+                throw new RuntimeException('Cannot reread the API registry.');
+            }
+            $current = stream_get_contents($handle);
+            if ($current === false) {
+                throw new RuntimeException('Cannot reread the API registry.');
+            }
+            if ($current !== $original) {
+                throw new RuntimeException('The API registry changed during generation; retry the command.');
             }
             $controllerSource = str_replace('{{class}}', $class, <<<'PHP'
 <?php

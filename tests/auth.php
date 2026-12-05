@@ -230,8 +230,10 @@ test('Login upgrades bcrypt and outdated Argon2id hashes only after successful v
             same('argon2id', password_get_info($hash)['algoName']);
             same(['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1], password_get_info($hash)['options']);
             check(password_verify($data['password'], $hash));
+            $client = new AuthBrowser($base);
             same(303, $client->request('/login', 'POST', $data)['status']);
             same($hash, $authDb->execute('SELECT password_hash FROM users WHERE id = ?', [$id])->fetchColumn());
+            $client = new AuthBrowser($base);
         }
     } finally {
         $authDb->execute('DELETE FROM users WHERE id = ?', [$id]);

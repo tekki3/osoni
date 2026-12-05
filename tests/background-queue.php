@@ -41,6 +41,10 @@ function backgroundQueueServices(string $directory): array
                 exit(19);
             }
             if ($payload['action'] === 'output') {
+                echo str_repeat('private output content', 8192);
+                fwrite(STDERR, str_repeat('private stderr content', 8192));
+            }
+            if ($payload['action'] === 'output-small') {
                 echo 'private output content';
                 fwrite(STDERR, 'private stderr content');
             }
@@ -414,15 +418,22 @@ test('Background native child process completes, quarantines crashes, and cooper
         same('stopped', $row['status']);
     }
     same(2, $worker->executeChild($id, str_repeat('0', 64)));
+    for ($i = 0; $i < 5; $i++) {
+        $small = $queue->dispatch('test-job', ['action' => 'output-small']);
+        same(true, $worker->runOnce(onlyJobId: $small));
+        same('completed', $queue->store()->get($small)['status']);
+        $log = file_get_contents(glob($directory . '/storage/logs/app-*.jsonl')[0]);
+        same($i + 1, substr_count($log, 'output was discarded'));
+    }
     $output = $queue->dispatch('test-job', ['action' => 'output']);
     same(true, $worker->runOnce(onlyJobId: $output));
     $log = file_get_contents(glob($directory . '/storage/logs/app-*.jsonl')[0]);
-    check(str_contains($log, 'output was discarded'));
-    check(!str_contains($log, 'private output'));
-    check(!str_contains($log, 'private stderr'));
+    check(str_contains($log, 'output was discarded'), 'Missing discarded-output warning.');
+    check(!str_contains($log, 'private output'), 'Child stdout leaked into logs.');
+    check(!str_contains($log, 'private stderr'), 'Child stderr leaked into logs.');
     $listed = $worker->registry()->listing()[0];
-    check($listed['hostname'] !== '');
-    check($listed['stopped_at'] !== null);
+    check($listed['hostname'] !== '', 'Missing worker hostname.');
+    check($listed['stopped_at'] !== null, 'Missing worker stop time.');
     same(false, $listed['suspected_offline']);
 });
 

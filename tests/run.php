@@ -598,7 +598,9 @@ PHP);
         }
         $environment['API_DOCS_ENABLED'] = 'true';
         $environment['OSONI_TEST_UPLOAD_ROOT'] = $temp;
-        file_put_contents($public . '/index.php', '<?php if (str_starts_with($_SERVER["REQUEST_URI"], "/__http/")) { require '
+        $environment['OSONI_TEST_SESSION_PATH'] = $temp . '/http-sessions';
+        file_put_contents($public . '/index.php', '<?php ini_set("session.save_path", getenv("OSONI_TEST_SESSION_PATH"));'
+            . ' if (str_starts_with($_SERVER["REQUEST_URI"], "/__http/")) { require '
             . var_export(__DIR__ . '/fixtures/http.php', true)
             . '; return; } if (str_starts_with($_SERVER["REQUEST_URI"], "/__documents/")) { require '
             . var_export(__DIR__ . '/fixtures/documents.php', true)
@@ -611,7 +613,7 @@ PHP);
         file_put_contents($public . '/.private.css', 'not-public');
         mkdir($temp . '/http-sessions', 0700);
         $server = proc_open([PHP_BINARY, '-d', 'upload_max_filesize=3M', '-d', 'post_max_size=4M',
-            '-d', 'session.save_path=' . $temp . '/http-sessions', '-d', 'session.serialize_handler=php_serialize',
+            '-d', 'session.serialize_handler=php_serialize',
             '-S', $address, '-t', $public, $public . '/router.php'], [
             0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r'],
             1 => ['file', $temp . '/server.log', 'a'],
@@ -778,6 +780,8 @@ PHP);
         proc_terminate($server);
         proc_close($server);
     }
+    unset($authDb, $app);
+    gc_collect_cycles();
     $files = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($temp, FilesystemIterator::SKIP_DOTS),
         RecursiveIteratorIterator::CHILD_FIRST,

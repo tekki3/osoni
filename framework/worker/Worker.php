@@ -185,8 +185,10 @@ final class Worker
             if (!is_file($entry)) {
                 throw new RuntimeException('The background CLI entry point does not exist.');
             }
+            // Windows anonymous process pipes do not support nonblocking reads.
+            $output = PHP_OS_FAMILY === 'Windows' ? ['socket'] : ['pipe', 'w'];
             $process = proc_open([PHP_BINARY, $entry, '_background:execute', $row['id']],
-                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes,
+                [0 => ['pipe', 'r'], 1 => $output, 2 => $output], $pipes,
                 $this->app->root, null, ['bypass_shell' => true]);
             if (!is_resource($process)) {
                 throw new RuntimeException('Cannot start background child execution.');
@@ -205,9 +207,13 @@ final class Worker
             $nextSchedule = $started + $scheduleInterval;
             $nextClaimHeartbeat = $started;
             $quarantined = false;
+            $exitedAt = null;
             do {
                 $this->signals();
                 $running = proc_get_status($process)['running'];
+                if (!$running && $exitedAt === null) {
+                    $exitedAt = hrtime(true);
+                }
                 foreach ($pipes as $pipe) {
                     for ($chunks = 0; $chunks < 8; $chunks++) {
                         $chunk = fread($pipe, 8192);
@@ -242,10 +248,29 @@ final class Worker
                     $store->heartbeat($row['id'], $row['claim_token']);
                     $nextClaimHeartbeat = $this->clock->monotonic() + $this->heartbeatMilliseconds;
                 }
-                if ($running) {
-                    usleep(100000);
+                if (!$running) {
+                    $drained = true;
+                    foreach ($pipes as $pipe) {
+                        if (!feof($pipe)) {
+                            $drained = false;
+                            break;
+                        }
+                    }
+                    if ($drained || hrtime(true) - $exitedAt >= 250000000) {
+                        break;
+                    }
                 }
-            } while ($running);
+                $read = array_values(array_filter($pipes, static fn ($pipe): bool => !feof($pipe)));
+                if ($read === []) {
+                    usleep($running ? 100000 : 10000);
+                } else {
+                    $write = null;
+                    $except = null;
+                    if (stream_select($read, $write, $except, 0, $running ? 100000 : 10000) === false) {
+                        throw new RuntimeException('Cannot monitor background child output.');
+                    }
+                }
+            } while (true);
             // A child disappearing without a persisted result has an unknown outcome, regardless of exit code.
             $store->finish($row['id'], $row['claim_token'], 'uncertain');
         } catch (Throwable $error) {

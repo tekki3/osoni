@@ -298,6 +298,7 @@ try {
                     }
                 }
                 $app = null;
+                gc_collect_cycles();
                 if (is_file($database)) {
                     unlink($database);
                 }
