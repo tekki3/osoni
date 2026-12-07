@@ -29,6 +29,12 @@ final class SqlServerRecordingPdo extends PDO
         return new SqlServerRecordingStatement($this, $query);
     }
 
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        $this->sql[] = $query;
+        return new SqlServerRecordingStatement($this, $query);
+    }
+
     public function exec(string $statement): int|false
     {
         $this->sql[] = $statement;
@@ -245,11 +251,12 @@ test('SQL Server migrations select overrides, use transactional DDL, and lock th
     [$db, $pdo] = sqlServerRecordingDatabase();
     $migrator = new \Osoni\Migrator($db, $root);
     $files = (new ReflectionMethod($migrator, 'files'))->invoke($migrator);
-    same(10, count($files));
+    same(11, count($files));
     foreach ($files as $file) {
         check(str_contains($file, '/sqlsrv/') || basename($file) === '20261113220000_create_sessions.php'
             || str_ends_with($file, '_create_background_work.php') || str_ends_with($file, '_create_auth_mfa.php')
-            || str_ends_with($file, '_create_auth_identities.php') || str_ends_with($file, '_rename_scheduler_tasks.php'),
+            || str_ends_with($file, '_create_auth_identities.php') || str_ends_with($file, '_rename_scheduler_tasks.php')
+            || str_ends_with($file, '_link_emails_to_users.php'),
             'SQL Server migration override was not selected.');
         (require $file)->up($pdo);
     }

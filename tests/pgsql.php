@@ -71,11 +71,12 @@ test('PostgreSQL migrations use overrides, identity columns, transactions and ad
     [$db, $pdo] = pgsqlRecordingDatabase();
     $migrator = new \Osoni\Migrator($db, $root);
     $files = (new ReflectionMethod($migrator, 'files'))->invoke($migrator);
-    same(10, count($files));
+    same(11, count($files));
     foreach ($files as $file) {
         check(str_contains($file, '/pgsql/') || basename($file) === '20261113220000_create_sessions.php'
             || str_ends_with($file, '_create_background_work.php') || str_ends_with($file, '_create_auth_mfa.php')
-            || str_ends_with($file, '_create_auth_identities.php') || str_ends_with($file, '_rename_scheduler_tasks.php'),
+            || str_ends_with($file, '_create_auth_identities.php') || str_ends_with($file, '_rename_scheduler_tasks.php')
+            || str_ends_with($file, '_link_emails_to_users.php'),
             'PostgreSQL override not selected.');
         (require $file)->up($pdo);
     }

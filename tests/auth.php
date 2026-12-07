@@ -76,7 +76,11 @@ function authMailApp(?callable $composer = null, array $mail = [], array $auth =
         'mail' => $mail + ['from' => 'noreply@example.test', 'log' => false],
         'auth' => $auth + ['email_composer' => $composer],
     ]);
-    foreach (['20261113150000_create_emails.php', '20261113160000_create_auth.php'] as $file) {
+    foreach ([
+        '20261113150000_create_emails.php',
+        '20261113160000_create_auth.php',
+        '20261207200000_link_emails_to_users.php',
+    ] as $file) {
         (require $root . '/database/migrations/' . $file)->up($app->db->pdo());
     }
     return $app;
@@ -90,6 +94,7 @@ test('Default authentication emails retain their exact plain-text content', stat
         'reset' => ['Reset your password', '30 minutes', '/reset-password']] as $purpose => [$subject, $duration, $path]) {
         $token = authToken($app->db, 'ada@example.test', $purpose);
         $row = $app->db->execute('SELECT * FROM emails WHERE subject = ?', [$subject])->fetch();
+        same((int) $app->db->execute('SELECT id FROM users WHERE email = ?', ['ada@example.test'])->fetchColumn(), (int) $row['user_id']);
         same("$subject\n\nOpen this link:\nhttps://auth.example.test$path?token=$token\n\n"
             . "This link is valid for $duration and can only be used once. If you did not request this, ignore this email.",
             $row['text_body']);
@@ -572,7 +577,11 @@ test('Registration callback failure rolls back account, application data, token,
         'url' => 'https://example.test', 'database' => ['driver' => 'sqlite', 'database' => ':memory:'],
         'mail' => ['from' => 'noreply@example.test'],
     ]);
-    foreach (['20261113150000_create_emails.php', '20261113160000_create_auth.php'] as $file) {
+    foreach ([
+        '20261113150000_create_emails.php',
+        '20261113160000_create_auth.php',
+        '20261207200000_link_emails_to_users.php',
+    ] as $file) {
         (require $root . '/database/migrations/' . $file)->up($app->db->pdo());
     }
     $app->db->execute('CREATE TABLE registration_details (user_id INTEGER PRIMARY KEY REFERENCES users(id))');
@@ -664,6 +673,7 @@ test('Mail queue failure rolls back registration and unsafe APP_URL is rejected'
     same(0, (int) $app->db->execute('SELECT COUNT(*) FROM auth_tokens')->fetchColumn());
     $mailMigration = require $root . '/database/migrations/20261113150000_create_emails.php';
     $mailMigration->up($app->db->pdo());
+    (require $root . '/database/migrations/20261207200000_link_emails_to_users.php')->up($app->db->pdo());
     foreach (['http://evil.test', 'https://user:pass@example.test', 'https://example.test/path', 'https://example.test?host=evil'] as $url) {
         $bad = new Osoni\Auth($app->db, $app->session, $app->mail, $url);
         raises(fn () => $bad->register(authData(), '192.0.2.4'), RuntimeException::class);

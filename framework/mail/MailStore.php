@@ -20,9 +20,10 @@ final class MailStore
             $attachment['content'] = base64_encode($attachment['content']);
             $attachments[] = $attachment;
         }
+        $toAddresses = json_encode($message->to, JSON_THROW_ON_ERROR);
         return (int) $this->db->insert('emails', [
             'direction' => 'outgoing', 'status' => 'queued', 'from_address' => $message->from,
-            'to_addresses' => json_encode($message->to, JSON_THROW_ON_ERROR),
+            'to_addresses' => $toAddresses, 'user_id' => $this->associatedUserId('outgoing', $message->from, $toAddresses),
             'subject' => $message->subject, 'text_body' => $message->text, 'html_body' => $message->html,
             'message_id' => $message->messageId,
             'headers_json' => json_encode([
@@ -40,9 +41,11 @@ final class MailStore
     {
         $message = $incoming['message'];
         try {
+            $toAddresses = json_encode([$message['to']], JSON_THROW_ON_ERROR);
             $data = [
                 'direction' => 'incoming', 'status' => 'received', 'from_address' => $message['from'],
-                'to_addresses' => json_encode([$message['to']], JSON_THROW_ON_ERROR),
+                'to_addresses' => $toAddresses,
+                'user_id' => $this->associatedUserId('incoming', $message['from'], $toAddresses),
                 'subject' => $message['subject'], 'text_body' => $message['text'], 'html_body' => $message['html'],
                 'message_id' => $message['message_id'], 'headers_json' => json_encode($message['headers'], JSON_THROW_ON_ERROR),
                 'raw_message' => base64_encode($incoming['raw']), 'source_key' => $incoming['source_key'],
@@ -201,6 +204,47 @@ final class MailStore
     private static function now(): string
     {
         return gmdate('Y-m-d\TH:i:s\Z');
+    }
+
+    private function associatedUserId(string $direction, string $fromAddress, string $toAddresses): ?int
+    {
+        if ($direction === 'incoming') {
+            $addresses = [$fromAddress];
+        } else {
+            $addresses = json_decode($toAddresses, true, 32, JSON_THROW_ON_ERROR);
+            if (!is_array($addresses) || !array_is_list($addresses)) {
+                throw new RuntimeException('Stored email recipients are invalid.');
+            }
+        }
+
+        $candidateAddresses = [];
+        foreach ($addresses as $address) {
+            if (!is_string($address)) {
+                continue;
+            }
+            if (preg_match_all('/<([^<>]+)>/', $address, $matches)) {
+                if (count($matches[1]) !== 1) {
+                    continue;
+                }
+                $address = $matches[1][0];
+            }
+            $address = strtolower(trim($address));
+            if (filter_var($address, FILTER_VALIDATE_EMAIL) !== false) {
+                $candidateAddresses[$address] = true;
+            }
+        }
+        if ($candidateAddresses === []) {
+            return null;
+        }
+        $placeholders = implode(', ', array_fill(0, count($candidateAddresses), '?'));
+        $userIds = [];
+        foreach ($this->db->execute(
+            'SELECT id FROM users WHERE LOWER(email) IN (' . $placeholders . ')',
+            array_keys($candidateAddresses),
+        )->fetchAll() as $row) {
+            $userIds[(int) $row['id']] = true;
+        }
+        return count($userIds) === 1 ? (int) array_key_first($userIds) : null;
     }
 
     private static function limit(int $limit): void

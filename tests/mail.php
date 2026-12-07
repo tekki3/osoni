@@ -103,8 +103,13 @@ function mailApp(array $mail = []): Application
     $app = new Application($temp, $settings);
     $app->db->pdo();
     global $root;
-    $migration = require $root . '/database/migrations/20261113150000_create_emails.php';
-    $migration->up($app->db->pdo());
+    foreach ([
+        '20261113150000_create_emails.php',
+        '20261113160000_create_auth.php',
+        '20261207200000_link_emails_to_users.php',
+    ] as $file) {
+        (require $root . '/database/migrations/' . $file)->up($app->db->pdo());
+    }
     return $app;
 }
 
@@ -130,6 +135,59 @@ test('Mail migration creates the table and index and rolls back completely', sta
     same(1, (int) $db->execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'emails_queue'")->fetchColumn());
     $migration->down($db->pdo());
     same(0, (int) $db->execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'emails'")->fetchColumn());
+});
+
+test('Mail-user migration links existing messages and preserves ambiguous messages as unlinked', static function (): void {
+    global $temp, $root;
+    $db = new Database($temp, ['driver' => 'sqlite', 'database' => ':memory:']);
+    (require $root . '/database/migrations/20261113150000_create_emails.php')->up($db->pdo());
+    (require $root . '/database/migrations/20261113160000_create_auth.php')->up($db->pdo());
+    $userId = (int) $db->insert('users', [
+        'name' => 'Known', 'email' => 'known@example.test', 'password_hash' => 'unused', 'created_at' => time(),
+    ]);
+    $secondUserId = (int) $db->insert('users', [
+        'name' => 'Other', 'email' => 'other@example.test', 'password_hash' => 'unused', 'created_at' => time(),
+    ]);
+    $insertEmail = static fn (string $direction, string $from, string $to): int => (int) $db->insert('emails', [
+        'direction' => $direction, 'status' => $direction === 'incoming' ? 'received' : 'queued',
+        'from_address' => $from, 'to_addresses' => $to, 'subject' => 'Test', 'text_body' => '', 'html_body' => '',
+        'message_id' => '', 'headers_json' => '{}', 'raw_message' => '', 'created_at' => 'now', 'updated_at' => 'now',
+    ]);
+    $incomingId = $insertEmail('incoming', 'Known User <KNOWN@example.test>', '[]');
+    $outgoingId = $insertEmail('outgoing', 'sender@example.test', '["known@example.test"]');
+    $ambiguousId = $insertEmail('outgoing', 'sender@example.test', '["known@example.test","other@example.test"]');
+
+    $migration = require $root . '/database/migrations/20261207200000_link_emails_to_users.php';
+    $migration->up($db->pdo());
+    same($userId, (int) $db->execute('SELECT user_id FROM emails WHERE id = ?', [$incomingId])->fetchColumn());
+    same($userId, (int) $db->execute('SELECT user_id FROM emails WHERE id = ?', [$outgoingId])->fetchColumn());
+    same(null, $db->execute('SELECT user_id FROM emails WHERE id = ?', [$ambiguousId])->fetchColumn());
+    same($secondUserId, (int) $db->execute('SELECT id FROM users WHERE email = ?', ['other@example.test'])->fetchColumn());
+    $migration->down($db->pdo());
+    $columns = $db->execute('PRAGMA table_info(emails)')->fetchAll();
+    check(!in_array('user_id', array_column($columns, 'name'), true));
+});
+
+test('Stored mail is linked to a known sender or sole known recipient', static function (): void {
+    $app = mailApp();
+    $userId = (int) $app->db->insert('users', [
+        'name' => 'Known', 'email' => 'known@example.test', 'password_hash' => 'unused', 'created_at' => time(),
+    ]);
+    $outgoingId = $app->mail->queue($app->mail->compose([
+        'to' => ['KNOWN@example.test'], 'text' => 'Outgoing',
+    ]));
+    same($userId, (int) $app->mail->store->find($outgoingId)['user_id']);
+    $incomingId = $app->mail->store->receive([
+        'source_key' => str_repeat('a', 64), 'uid' => '1', 'uidvalidity' => '1', 'mailbox' => 'INBOX', 'raw' => 'raw',
+        'message' => [
+            'from' => 'Known User <known@example.test>', 'to' => 'inbox@example.test', 'subject' => 'Incoming',
+            'text' => 'Incoming body', 'html' => '', 'message_id' => '', 'headers' => [],
+        ],
+    ]);
+    same($userId, (int) $app->mail->store->find($incomingId)['user_id']);
+    $app->db->execute('DELETE FROM users WHERE id = ?', [$userId]);
+    same(null, $app->mail->store->find($outgoingId)['user_id']);
+    same(null, $app->mail->store->find($incomingId)['user_id']);
 });
 
 test('Message validates addresses, header injection, empty bodies, and recipients', static function (): void {
